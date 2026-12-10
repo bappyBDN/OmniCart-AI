@@ -60,7 +60,24 @@ def implicit_product_followup(query):
 
 def currency_question(query):
     text = normalize_query(query).text + " " + query.casefold()
-    return bool(re.search(r"\b(?:bdt|tk|taka|bangladeshi|bangladesh\s+currency|exchange\s+rate)\b|বাংলাদেশি|বাংলাদেশী|টাকায়|টাকায়|টাকাতে|বিনিময়\s*হার", text))
+    # An explicit exchange rate ("1 USD = 120 BDT") is a currency statement.
+    if re.search(r"(?:=|\busd\b|\bdollars?\b|\bডলার)", text):
+        return True
+    # A numeric budget filter ("under BDT 1400", "৫০০ টাকার মধ্যে") is browsing,
+    # not a conversion request. Treating it as a conversion made the assistant
+    # ask "which product?" instead of listing matching items.
+    if re.search(
+        r"(?:under|below|less\s+than|within|max(?:imum)?|budget|up\s+to|মধ্যে|নিচে|কম)\s*[$৳]?\s*[\d,]+"
+        r"|\b(?:bdt|tk|taka|৳)\s*[\d,]+"
+        r"|[\d,]+(?:\.\d+)?\s*(?:bdt|tk|taka|৳|টাকা)\b",
+        text,
+    ):
+        return False
+    return bool(re.search(
+        r"\b(?:bdt|tk|taka|bangladeshi|bangladesh\s+currency|exchange\s+rate)\b"
+        r"|বাংলাদেশি|বাংলাদেশী|টাকায়|টাকায়|টাকাতে|বিনিময়\s*হার",
+        text,
+    ))
 
 
 def supplied_exchange_rate(query):
@@ -90,12 +107,14 @@ def purpose_question(query):
 
 def purchase_request(query):
     text = normalize_query(query).text
+    # "don't order", "অর্ডার করবেন না", "order korben na" are refusals, not intents.
     if purpose_question(query) or re.search(
         r"\b(?:don't|do\s+not|not\s+ready|cancel|cancellation|refund|return|exchange|track|status)\b|"
-        r"\bhow\s+(?:do|can|to)\b|বাতিল|রিফান্ড|ফেরত|কিনব\s*না|নেব\s*না|চাই\s*না", text):
+        r"\bhow\s+(?:do|can|to)\b|বাতিল|রিফান্ড|ফেরত|কিনব\s*না|নেব\s*না|চাই\s*না|"
+        r"অর্ডার\s*\S*\s*না|order\s+(?:kor|korbo|korben|koro|dibo|diben|di|de|deo|na)\w*\s+na\b", text):
         return False
     return bool(re.search(
-        r"\b(?:buy|purchase|order|take)\b|কিনতে|কিনব|নেব|নিব|অর্ডার\s*(?:কর|দে|চাই)", text))
+        r"\b(?:buy|purchase|order|take)\b|কিনতে|কিনব|নেব|নিব|অর্ডার\s*(?:কর|দে|দি|চাই)", text))
 
 
 def referential_question(query):

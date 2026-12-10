@@ -40,6 +40,21 @@ MARKERS = {"lal", "laal", "kalo", "nil", "neel", "shari", "sharee", "jama", "jut
            "palazzo", "salwar", "shalwar", "kameez", "kamiz", "dupatta", "orna", "odhna",
            "lehenga", "blouse", "boroka", "burka", "borka", "threepiece", "punjabi"}
 
+# Unambiguous Banglish words only: Bangla colours, pronouns, verbs and particles.
+# Garment loanwords ("tunic", "gown", "frock", "blouse", "kurti"...) are valid in
+# English too and must NOT flip an otherwise-English sentence into Banglish.
+STRONG_MARKERS = {
+    "lal", "laal", "kalo", "kala", "nil", "neel", "shobuj", "sobuj", "shada", "sada",
+    "holud", "beguni", "komola",
+    "jama", "juta", "juto", "suti", "sutir", "sharee", "shari",
+    "dam", "daam", "dham", "koto", "kotoo", "ache", "ase", "hobe", "pabo", "chai", "chay",
+    "amar", "amake", "apnader", "apni", "tomader", "ponno", "ponnyo",
+    "ferot", "ferat", "dhonnobad", "dhanyabad", "manush", "manusher", "kotha",
+    "eta", "ata", "eita", "aita", "oita", "etar", "atar", "eitar", "aitar",
+    "keno", "kano", "khabo", "khawa", "khete", "nibo", "nebo", "kinbo", "kinte",
+    "korte", "bolo", "bolen", "taka", "tk",
+}
+
 
 @dataclass(frozen=True)
 class NormalizedQuery:
@@ -52,7 +67,7 @@ def normalize_query(value):
     original = unicodedata.normalize("NFKC", value)
     lowered = original.casefold().translate(str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789"))
     words = set(re.findall(r"[a-z]+", lowered))
-    locale = "bn" if re.search(r"[\u0980-\u09ff]", lowered) else "bn-Latn" if words & MARKERS else "en"
+    locale = "bn" if re.search(r"[\u0980-\u09ff]", lowered) else "bn-Latn" if words & STRONG_MARKERS else "en"
     # Replace complete words, never substrings (e.g. 'dam' must not alter 'damaged').
     result = re.sub(r"\b[a-z]+\b", lambda m: BANGLISH.get(m[0], m[0]) if locale == "bn-Latn" else m[0], lowered)
     return NormalizedQuery(original, " ".join(result.split()), locale)

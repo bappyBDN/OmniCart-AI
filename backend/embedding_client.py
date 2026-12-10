@@ -37,6 +37,13 @@ class EmbeddingFallback:
     reason: str
 
 
+class _RemoteError(Exception):
+    """Internal: carry a Gradio SSE error payload without leaking stack noise."""
+    def __init__(self, detail: str):
+        super().__init__(detail)
+        self.detail = detail
+
+
 class EmbeddingClient:
     def __init__(self, base_url: str = "", api_key: str = "", *, enabled: bool = True,
                  timeout: float = 3.0, max_retries: int = 2, failure_threshold: int = 3,
@@ -189,13 +196,16 @@ class EmbeddingClient:
                         event = line[6:].strip()
                     elif line.startswith("data:"):
                         if event == "error":
-                            raise ValueError("Remote inference failed")
+                            detail = line[5:].strip()
+                            raise _RemoteError(detail)
                         if event == "complete":
                             result = json.loads(line[5:])
                             if not isinstance(result, list) or len(result) != 1 or not isinstance(result[0], dict):
                                 raise ValueError("Invalid result")
                             return result[0]
             reason = "incomplete_response"
+        except _RemoteError as exc:
+            reason = f"remote_error:{exc.detail[:80]}"
         except (httpx.TimeoutException, TimeoutError):
             reason = "timeout"
         except httpx.HTTPError:

@@ -81,7 +81,7 @@ class TextBackend:
 class ImageBackend:
     def __init__(self, settings: ServiceSettings, device: str = "cpu"):
         import torch
-        from transformers import AutoModel, AutoProcessor
+        from transformers import AutoModel, AutoImageProcessor
 
         torch.set_num_threads(max(1, settings.torch_threads))
         kwargs = {}
@@ -89,7 +89,9 @@ class ImageBackend:
             kwargs["revision"] = settings.image_revision
         self.settings = settings
         self.device = device
-        self.processor = AutoProcessor.from_pretrained(settings.image_model, **kwargs)
+        # Image embeddings do not need SigLIP's text tokenizer or its protobuf dependency.
+        self.processor = AutoImageProcessor.from_pretrained(
+            settings.image_model, use_fast=False, **kwargs)
         self.model = AutoModel.from_pretrained(settings.image_model, **kwargs)
         self.model.to(device)
         self.model.eval()

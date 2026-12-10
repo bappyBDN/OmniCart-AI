@@ -108,6 +108,8 @@ COLOR_CANONICAL = {
     "gold", "navy", "beige", "clear", "olive", "khaki", "orange", "pink", "yellow",
     "wine", "midnight", "stainless", "terracotta", "floral", "assorted", "cream",
     "burgundy", "lavender", "multicolor",
+    "teal", "aqua", "magenta", "plum", "rust", "mustard", "mint", "turquoise",
+    "maroon", "indigo", "coral", "crimson", "scarlet",
 }
 
 SIZE_WORDS = {
@@ -148,6 +150,16 @@ def _normalise_spaces(text: str) -> str:
 def expand(text: str) -> str:
     """Normalise Bangla/Banglish and expand only whole words, never substrings."""
     value = normalize_query(text or "").text
+    # "Do not create/place an order" and "order korben na" are safety refusals,
+    # not search topics. Removing them keeps ranking from boosting unrelated
+    # "how to order" content. Intent detection still sees the original text.
+    value = re.sub(
+        r"\b(?:do\s+not|don'?t|please\s+do\s+not)\s+(?:create|place|make|put|submit)\s+(?:an?\s+)?order\b",
+        " ", value, flags=re.I)
+    value = re.sub(
+        r"\b(?:অর্ডার|order)\s+(?:করবেন\s*না|করো\s*না|করব\s*না|দেবেন\s*না|"
+        r"diben\s+na|korben\s+na|korbo\s+na|koro\s+na|dibo\s+na)\b",
+        " ", value, flags=re.I)
     value = value.replace("t-shirt", "tshirt").replace("t shirt", "tshirt")
     # Longest first prevents "শহর" from partially consuming "শহরের".
     for source in sorted(ALIASES, key=len, reverse=True):
@@ -323,7 +335,10 @@ def split_policy(text: str, size: int = 650, overlap: int = 90) -> list[str]:
 
 class HybridRetriever:
     def __init__(self, dense_enabled: bool | None = None):
-        self.dense_enabled = settings.dense_enabled if dense_enabled is None else dense_enabled
+        # The standalone embedding service (Hugging Face ZeroGPU / Docker) takes
+        # precedence over the legacy in-process dense model. Enabling the service
+        # implicitly enables dense ranking so no second flag has to be flipped.
+        self.dense_enabled = (settings.embedding_service_enabled or settings.dense_enabled) if dense_enabled is None else dense_enabled
         self.min_confidence = settings.rag_min_confidence
         self.dense_min_similarity = settings.rag_dense_min_similarity
         self.lock = threading.Lock()
@@ -442,22 +457,31 @@ class HybridRetriever:
             digest.update(document.metadata["embedding_text"].encode())
         return digest.hexdigest()
 
+    def _build_embedding(self):
+        """Choose the vector backend once: standalone service, then in-process."""
+        if settings.embedding_service_enabled:
+            from backend.embedding_adapter import ServiceEmbeddings
+            from backend.embedding_client import get_embedding_client
+            return ServiceEmbeddings(get_embedding_client())
+        from langchain_huggingface import HuggingFaceEmbeddings
+        return HuggingFaceEmbeddings(
+            model_name=settings.embedding_model,
+            model_kwargs={"local_files_only": not settings.embedding_download, "device": "cpu"},
+            encode_kwargs={"normalize_embeddings": True},
+        )
+
     def _warm(self, shop_id: str, documents: list[Document], fingerprint: str) -> None:
         try:
             if self.embedding is None:
-                from langchain_huggingface import HuggingFaceEmbeddings
-                self.embedding = HuggingFaceEmbeddings(
-                    model_name=settings.embedding_model,
-                    model_kwargs={"local_files_only": not settings.embedding_download, "device": "cpu"},
-                    encode_kwargs={"normalize_embeddings": True},
-                )
+                self.embedding = self._build_embedding()
             vectors = self.embedding.embed_documents([document.metadata["embedding_text"] for document in documents])
             with self.lock:
                 self.indexes[shop_id] = (fingerprint, {document.metadata["id"]: vector for document, vector in zip(documents, vectors)})
                 self.dense_status = "ready"
-        except Exception:
-            log.warning("Dense index unavailable; lexical RAG remains active. "
-                        "Set EMBEDDING_ALLOW_DOWNLOAD=true to download the embedding model.")
+        except Exception as exc:
+            # Reason strings are safe (network/provider status); they never carry keys.
+            log.warning("Dense index unavailable; lexical RAG remains active (%s: %s).",
+                        type(exc).__name__, exc)
             with self.lock:
                 self.failed = True
                 self.dense_status = "unavailable"

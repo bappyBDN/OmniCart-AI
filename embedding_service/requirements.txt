@@ -6,5 +6,6 @@ numpy>=1.26,<3
 Pillow>=11,<13
 sentence-transformers>=3,<6
 transformers>=4.40,<5
+sentencepiece>=0.2,<0.3
 huggingface-hub>=0.24,<2
 safetensors>=0.4,<1

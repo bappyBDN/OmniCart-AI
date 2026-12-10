@@ -2,6 +2,7 @@
 import json
 
 import httpx
+import pytest
 
 from backend.embedding_client import EmbeddingBatch, EmbeddingClient, EmbeddingFallback
 
@@ -116,3 +117,58 @@ def test_disabled_or_unconfigured_client_returns_a_fallback():
     assert unconfigured.embed_text(["x"]).reason == "not_configured"
     disabled.close()
     unconfigured.close()
+
+
+def test_http_health_uses_get():
+    def handler(request):
+        assert request.method == "GET"
+        return httpx.Response(200, json={"status": "ready"})
+    client = EmbeddingClient("http://embed", "secret", transport=transport(handler))
+    assert client.health()["status"] == "ready"
+    client.close()
+
+
+@pytest.mark.parametrize("operation", ["text", "image", "health"])
+def test_gradio_call_protocol_and_auth(operation):
+    calls = []
+    payload = {"status": "ready", "vectors": [[0.0, 1.0]], "vector": [0.0, 1.0],
+               "dimension": 2, "model_name": "test", "model_version": "fixed"}
+    def handler(request):
+        calls.append(request)
+        assert request.headers["x-api-key"] == "shared"
+        assert request.headers["authorization"] == "Bearer hf-test"
+        if request.method == "POST":
+            data = json.loads(request.content)["data"]
+            assert data == {"text": [["নীল শাড়ি"], "query"],
+                            "image": ["YWJj"], "health": []}[operation]
+            return httpx.Response(200, json={"event_id": "abc123"})
+        return httpx.Response(200, text="event: heartbeat\ndata: null\n\nevent: complete\ndata: "
+                              + json.dumps([payload]) + "\n\n")
+    client = EmbeddingClient("http://embed", "shared", provider="gradio", hf_token="hf-test",
+                             transport=transport(handler))
+    result = (client.embed_text(["নীল শাড়ি"]) if operation == "text" else
+              client.embed_image(b"abc") if operation == "image" else client.health())
+    assert result == payload if operation == "health" else isinstance(result, EmbeddingBatch)
+    assert len(calls) == 2
+    client.close()
+
+
+@pytest.mark.parametrize("failure", ["quota", "timeout", "malformed", "invalid_vector"])
+def test_gradio_failure_is_fallback_without_job_resubmission(failure):
+    posts = []
+    def handler(request):
+        if request.method == "POST":
+            posts.append(1)
+            return httpx.Response(200, json={"event_id": "abc"})
+        if failure == "timeout":
+            raise httpx.ReadTimeout("slow", request=request)
+        body = {"quota": 'event: error\ndata: "quota exceeded"\n\n',
+                "malformed": 'event: complete\ndata: null\n\n',
+                "invalid_vector": 'event: complete\ndata: [{"vectors": [[1]], "dimension": 2}]\n\n'}
+        return httpx.Response(200, text=body[failure])
+    client = EmbeddingClient("http://embed", "shared", provider="gradio",
+                             transport=transport(handler), failure_threshold=1)
+    assert isinstance(client.embed_text(["hello"]), EmbeddingFallback)
+    assert client.embed_text(["again"]).reason == "circuit_open"
+    assert len(posts) == 1
+    client.close()

@@ -50,7 +50,7 @@ with each vector.
 ## Build and run (4 GB Google Compute Engine VM)
 
 ```bash
-docker build -t omnicart-embeddings ./embedding_service
+docker build -t omnicart-embeddings -f embedding_service/Dockerfile .
 docker run --rm -p 8080:8080 \
   -e EMBEDDING_API_KEY='replace-with-a-long-random-key' \
   omnicart-embeddings

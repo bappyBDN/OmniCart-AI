@@ -37,12 +37,12 @@ def _process_rss_mb():
 
 
 class TextBackend:
-    def __init__(self, settings: ServiceSettings):
+    def __init__(self, settings: ServiceSettings, device: str = "cpu"):
         import torch
         from sentence_transformers import SentenceTransformer
 
         torch.set_num_threads(max(1, settings.torch_threads))
-        kwargs = {"device": "cpu"}
+        kwargs = {"device": device}
         if settings.text_revision and not os.path.isdir(settings.text_model):
             kwargs["revision"] = settings.text_revision
         self.settings = settings
@@ -79,7 +79,7 @@ class TextBackend:
 
 
 class ImageBackend:
-    def __init__(self, settings: ServiceSettings):
+    def __init__(self, settings: ServiceSettings, device: str = "cpu"):
         import torch
         from transformers import AutoModel, AutoProcessor
 
@@ -88,8 +88,10 @@ class ImageBackend:
         if settings.image_revision and not os.path.isdir(settings.image_model):
             kwargs["revision"] = settings.image_revision
         self.settings = settings
+        self.device = device
         self.processor = AutoProcessor.from_pretrained(settings.image_model, **kwargs)
         self.model = AutoModel.from_pretrained(settings.image_model, **kwargs)
+        self.model.to(device)
         self.model.eval()
         self.dimension = int(settings.image_dim)
 
@@ -104,7 +106,7 @@ class ImageBackend:
             probe.verify()
         with Image.open(io.BytesIO(data)) as image:
             rgb = image.convert("RGB")
-            inputs = self.processor(images=rgb, return_tensors="pt")
+            inputs = self.processor(images=rgb, return_tensors="pt").to(self.device)
         with torch.no_grad():
             features = self.model.get_image_features(**inputs)
         features = torch.nn.functional.normalize(features, dim=-1)

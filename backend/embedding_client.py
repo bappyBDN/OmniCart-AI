@@ -7,6 +7,8 @@ never take the shop offline. Query timeout defaults to 3 seconds.
 from __future__ import annotations
 
 import logging
+import base64
+import json
 import math
 import threading
 import time
@@ -39,15 +41,18 @@ class EmbeddingClient:
     def __init__(self, base_url: str = "", api_key: str = "", *, enabled: bool = True,
                  timeout: float = 3.0, max_retries: int = 2, failure_threshold: int = 3,
                  cooldown: float = 30.0, max_batch: int = 64,
-                 max_image_bytes: int = 8_000_000, transport: httpx.BaseTransport | None = None):
+                 max_image_bytes: int = 8_000_000, transport: httpx.BaseTransport | None = None,
+                 provider: str = "http", hf_token: str = ""):
         self.base_url = (base_url or "").rstrip("/")
         self.api_key = api_key or ""
         self.enabled = enabled
+        self.provider = provider
+        self.hf_token = hf_token
         self.timeout = max(0.1, float(timeout))
         self.max_retries = max(0, int(max_retries))
         self.failure_threshold = max(1, int(failure_threshold))
         self.cooldown = max(1.0, float(cooldown))
-        self.max_batch = max(1, int(max_batch))
+        self.max_batch = min(16, max(1, int(max_batch))) if provider == "gradio" else max(1, int(max_batch))
         self.max_image_bytes = max(1, int(max_image_bytes))
         self._lock = threading.Lock()
         self._failures = 0
@@ -107,6 +112,11 @@ class EmbeddingClient:
             if time.monotonic() < self._open_until:
                 return self._fallback("circuit_open")
 
+        if self.provider == "gradio":
+            return self._gradio_request(path, json_body, content)
+        if self.provider != "http":
+            return self._fallback("invalid_provider")
+
         deadline = time.monotonic() + self.timeout
         last = "unknown"
         headers = {"Content-Type": content_type} if content_type else None
@@ -115,7 +125,8 @@ class EmbeddingClient:
             if remaining <= 0:
                 break
             try:
-                response = self._client.post(
+                response = self._client.request(
+                    "GET" if path == "/health" else "POST",
                     path, json=json_body, content=content, headers=headers,
                     timeout=max(0.05, remaining),
                 )
@@ -132,7 +143,10 @@ class EmbeddingClient:
                     return self._fallback(last)
                 else:
                     try:
-                        return response.json()
+                        payload = response.json()
+                        if not isinstance(payload, dict):
+                            raise ValueError("Expected object")
+                        return payload
                     except ValueError:
                         last = "invalid_json"
                         self._record_failure(last)
@@ -143,6 +157,53 @@ class EmbeddingClient:
                     time.sleep(pause)
         self._record_failure(last)
         return self._fallback(last)
+
+    def _gradio_request(self, path, json_body, content):
+        """Gradio's named call API; never resubmit quota-consuming jobs."""
+        name = {"/health": "health", "/embed/text": "embed_text",
+                "/embed/image": "embed_image"}[path]
+        data = ([] if name == "health" else
+                [json_body["texts"], json_body["kind"]] if name == "embed_text" else
+                [base64.b64encode(content).decode("ascii")])
+        headers = {"Authorization": f"Bearer {self.hf_token}"} if self.hf_token else {}
+        deadline = time.monotonic() + self.timeout
+        try:
+            response = self._client.post(f"/gradio_api/call/{name}",
+                                         json={"data": data}, headers=headers,
+                                         timeout=self.timeout)
+            response.raise_for_status()
+            event_id = response.json()["event_id"]
+            if not isinstance(event_id, str) or not event_id.isalnum():
+                raise ValueError("Invalid event ID")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            with self._client.stream("GET", f"/gradio_api/call/{name}/{event_id}",
+                                     headers=headers, timeout=remaining) as stream:
+                stream.raise_for_status()
+                event = ""
+                for line in stream.iter_lines():
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError
+                    if line.startswith("event:"):
+                        event = line[6:].strip()
+                    elif line.startswith("data:"):
+                        if event == "error":
+                            raise ValueError("Remote inference failed")
+                        if event == "complete":
+                            result = json.loads(line[5:])
+                            if not isinstance(result, list) or len(result) != 1 or not isinstance(result[0], dict):
+                                raise ValueError("Invalid result")
+                            return result[0]
+            reason = "incomplete_response"
+        except (httpx.TimeoutException, TimeoutError):
+            reason = "timeout"
+        except httpx.HTTPError:
+            reason = "gradio_unavailable"
+        except (ValueError, KeyError, TypeError):
+            reason = "invalid_gradio_response"
+        self._record_failure(reason)
+        return self._fallback(reason)
 
     def health(self):
         payload = self._request("/health")
@@ -218,4 +279,6 @@ def get_embedding_client() -> EmbeddingClient:
         settings.embedding_service_api_key,
         enabled=settings.embedding_service_enabled,
         timeout=settings.embedding_service_timeout,
+        provider=settings.embedding_service_provider,
+        hf_token=settings.embedding_hf_token,
     )

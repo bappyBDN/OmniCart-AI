@@ -1,0 +1,6 @@
+gradio==5.49.1
+spaces>=0.40,<1
+torch==2.8.0
+sentence-transformers>=3,<6
+transformers>=4.40,<5
+Pillow>=11,<13

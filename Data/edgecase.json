@@ -39,9 +39,9 @@
       "banglish": "Amar height 5 feet 2 inch, ei gown-ta ki matite lutabe?"
     },
     "responses": {
-      "bn": "এই ড্রেসটির লেন্থ [৪৮/৫০ ইঞ্চি]। ৫ ফুট ২ ইঞ্চি উচ্চতায় এটি আপনার গোড়ালি (Ankle) পর্যন্ত আসবে, মাটিতে লুটাবে না। হিল পরলে লুকটা আরও দারুণ লাগবে।",
-      "en": "The length of this dress is [48/50 inches]. For a 5'2\" height, it will fall right at your ankle without dragging on the floor, and it pairs wonderfully with heels.",
-      "banglish": "Ei dress-tir length [48/50 inch]. 5 feet 2 inch height-e eti apnar gorali (ankle) porjonto ashbe, matite lutabe na. Heel porle look-ta aro darun lagbe."
+      "bn": "এই ড্রেসটির লেন্থ ৫০ ইঞ্চি। ৫ ফুট ২ ইঞ্চি উচ্চতায় এটি আপনার গোড়ালি (Ankle) পর্যন্ত আসবে, মাটিতে লুটাবে না। হিল পরলে লুকটা আরও দারুণ লাগবে।",
+      "en": "The length of this dress is 50 inches. For a 5'2\" height, it will fall right at your ankle without dragging on the floor, and it pairs wonderfully with heels.",
+      "banglish": "Ei dress-tir length 50 inch. 5 feet 2 inch height-e eti apnar gorali (ankle) porjonto ashbe, matite lutabe na. Heel porle look-ta aro darun lagbe."
     }
   },
   {
@@ -99,9 +99,9 @@
       "banglish": "Unstitched three-piece-e ki kapor porjapto ase? Orna ki boro hobe?"
     },
     "responses": {
-      "bn": "একদম নিশ্চিন্তে নিতে পারেন! কামিজের জন্য [৩/৩.৫ গজ], সালোয়ারের জন্য [২.৫ গজ] এবং ওড়নাটি পুরো ২.৫ গজ (৯০ ইঞ্চি) লম্বা দেওয়া আছে। যেকোনো হেলদি বডি ও লম্বা উচ্চতায় অনায়াসে ফুল হাতা দিয়ে বানানো যাবে।",
-      "en": "Yes, plenty! It includes [3/3.5 yards] for the kameez, [2.5 yards] for the salwar, and a full 2.5-yard (90-inch) dupatta, easily fitting fuller figures and taller heights with full sleeves.",
-      "banglish": "Ekdom nishchinte nite paren! Kameez-er jonno [3/3.5 goj], salwar-er jonno [2.5 goj] ebong orna-ti puro 2.5 goj (90 inch) lomba deya ache."
+      "bn": "একদম নিশ্চিন্তে নিতে পারেন! কামিজের জন্য ৩.৫ গজ, সালোয়ারের জন্য ২.৫ গজ এবং ওড়নাটি পুরো ২.৫ গজ (৯০ ইঞ্চি) লম্বা দেওয়া আছে। যেকোনো হেলদি বডি ও লম্বা উচ্চতায় অনায়াসে ফুল হাতা দিয়ে বানানো যাবে।",
+      "en": "Yes, plenty! It includes 3.5 yards for the kameez, 2.5 yards for the salwar, and a full 2.5-yard (90-inch) dupatta, easily fitting fuller figures and taller heights with full sleeves.",
+      "banglish": "Ekdom nishchinte nite paren! Kameez-er jonno 3.5 goj, salwar-er jonno 2.5 goj ebong orna-ti puro 2.5 goj (90 inch) lomba deya ache."
     }
   },
   {
@@ -129,9 +129,9 @@
       "banglish": "Dhakar baire order korle ki age delivery charge dite hobe?"
     },
     "responses": {
-      "bn": "জি, ঢাকার বাইরে ক্যাশ অন ডেলিভারিতে অর্ডার কনফার্ম করতে হলে শুধু ডেলিভারি চার্জ [১২০/১৫০] টাকা আমাদের অফিশিয়াল বিকাশ/নগদে অগ্রিম পেমেন্ট করতে হবে। বাকি টাকা পার্সেল হাতে পেয়ে দেবেন।",
-      "en": "Yes, for Cash on Delivery outside Dhaka, only the delivery fee of [120/150 BDT] needs to be paid in advance via bKash/Nagad to confirm the order. The rest is payable upon delivery.",
-      "banglish": "Ji, Dhakar baire Cash on Delivery-te order confirm korte hole shudhu delivery charge [120/150] taka amader official bKash/Nagad-e advance korte hobe. Baki taka parcel hate peye deben."
+      "bn": "জি, ঢাকার বাইরে ক্যাশ অন ডেলিভারিতে অর্ডার কনফার্ম করতে হলে শুধু ডেলিভারি চার্জ ১৩০ টাকা আমাদের অফিশিয়াল বিকাশ/নগদে অগ্রিম পেমেন্ট করতে হবে। বাকি টাকা পার্সেল হাতে পেয়ে দেবেন।",
+      "en": "Yes, for Cash on Delivery outside Dhaka, only the delivery fee of 130 BDT needs to be paid in advance via bKash/Nagad to confirm the order. The rest is payable upon delivery.",
+      "banglish": "Ji, Dhakar baire Cash on Delivery-te order confirm korte hole shudhu delivery charge 130 taka amader official bKash/Nagad-e advance korte hobe. Baki taka parcel hate peye deben."
     }
   },
   {
@@ -159,9 +159,9 @@
       "banglish": "Parcel peyechi, kintu size choto/boro hoyeche. Ekhon kivabe change korbo?"
     },
     "responses": {
-      "bn": "চিন্তার কোনো কারণ নেই! পার্সেল রিসিভ করার [৩/৭] দিনের মধ্যে অব্যবহৃত ও ট্যাগ অক্ষত থাকা অবস্থায় আপনি সাইজ এক্সচেঞ্জ করতে পারবেন। আপনার অর্ডার নম্বর এবং কোন সাইজটি লাগবে তা জানান (এক্ষেত্রে ডেলিভারি চার্জ প্রযোজ্য)।",
-      "en": "No worries! You can exchange the size within [3/7] days of receiving it, provided the item is unused with tags intact. Please share your order ID and desired size (delivery charges apply).",
-      "banglish": "Chintar kono karon nei! Parcel receive korar [3/7] diner moddhe obobohrito o tag okkhoto thaka obosthay apni size exchange korte parben. Apnar order number ebong kon size-ti lagbe ta janan."
+      "bn": "চিন্তার কোনো কারণ নেই! পার্সেল রিসিভ করার ৭ দিনের মধ্যে অব্যবহৃত ও ট্যাগ অক্ষত থাকা অবস্থায় আপনি সাইজ এক্সচেঞ্জ করতে পারবেন। আপনার অর্ডার নম্বর এবং কোন সাইজটি লাগবে তা জানান (এক্ষেত্রে ডেলিভারি চার্জ প্রযোজ্য)।",
+      "en": "No worries! You can exchange the size within 7 days of receiving it, provided the item is unused with tags intact. Please share your order ID and desired size (delivery charges apply).",
+      "banglish": "Chintar kono karon nei! Parcel receive korar 7 diner moddhe obobohrito o tag okkhoto thaka obosthay apni size exchange korte parben. Apnar order number ebong kon size-ti lagbe ta janan."
     }
   },
   {
@@ -204,9 +204,9 @@
       "banglish": "Dam ektu komano jabe na? Onno page-e to aro kom dame dekhlam."
     },
     "responses": {
-      "bn": "আমরা প্রোডাক্টের ফ্যাব্রিক ও ফিনিশিংয়ের সাথে কোনো আপস করি না, তাই আমাদের প্রাইস ফিক্সড। তবে আপনি একসাথে [২টি বা তার বেশি] ড্রেস অর্ডার করলে স্পেশাল ডিসকাউন্ট বা ফ্রি ডেলিভারি সুবিধা পাবেন!",
-      "en": "We never compromise on fabric and stitching quality, so our prices are fixed. However, if you order [2 or more] items together, you can enjoy a special discount or free delivery!",
-      "banglish": "Amra product-er fabric o finishing-er shathe kono aposh kori na, tai amader price fixed. Tobe apni ekshathe [2-ti ba tar beshi] dress order korle special discount ba free delivery shubidha paben!"
+      "bn": "আমরা প্রোডাক্টের ফ্যাব্রিক ও ফিনিশিংয়ের সাথে কোনো আপস করি না, তাই আমাদের প্রাইস ফিক্সড। তবে আপনি একসাথে ২টি বা তার বেশি ড্রেস অর্ডার করলে স্পেশাল ডিসকাউন্ট বা ফ্রি ডেলিভারি সুবিধা পাবেন!",
+      "en": "We never compromise on fabric and stitching quality, so our prices are fixed. However, if you order 2 or more items together, you can enjoy a special discount or free delivery!",
+      "banglish": "Amra product-er fabric o finishing-er shathe kono aposh kori na, tai amader price fixed. Tobe apni ekshathe 2-ti ba tar beshi dress order korle special discount ba free delivery shubidha paben!"
     }
   },
   {
@@ -264,9 +264,9 @@
       "banglish": "Baki deya jabe? Shamner mashe beton pele debo / Ajke amar birthday, ekta dress gift koren!"
     },
     "responses": {
-      "bn": "শুভ জন্মদিন / আপনার আগ্রহের জন্য ধন্যবাদ! তবে আমাদের সিস্টেমে বাকিতে বা ফ্রি-তে প্রোডাক্ট দেওয়ার সুযোগ নেই। আমাদের পেজে চোখ রাখুন, মাঝেমধ্যেই আমরা কাস্টমারদের জন্য গিভঅ্যাওয়ে ও স্পেশাল ডিসকাউন্ট আয়োজন করি!",
-      "en": "Happy Birthday / Thank you for reaching out! Unfortunately, we don't offer credit or free giveaways on demand. Keep an eye on our page for upcoming contests and special discounts!",
-      "banglish": "Shubho jonmodin / Apnar agroher jonno dhonnobad! Tobe amader system-e bakite ba free-te product deyar shujog nei. Amader page-e chokh rakhun, majhemoddhei amra giveaway o special discount ayojon kori!"
+      "bn": "আপনার আগ্রহের জন্য ধন্যবাদ! তবে আমাদের সিস্টেমে বাকিতে বা ফ্রি-তে প্রোডাক্ট দেওয়ার সুযোগ নেই। আমাদের পেজে চোখ রাখুন, মাঝেমধ্যেই আমরা কাস্টমারদের জন্য গিভঅ্যাওয়ে ও স্পেশাল ডিসকাউন্ট আয়োজন করি!",
+      "en": "Thank you for reaching out! Unfortunately, we don't offer credit or free giveaways on demand. Keep an eye on our page for upcoming contests and special discounts!",
+      "banglish": "Apnar agroher jonno dhonnobad! Tobe amader system-e bakite ba free-te product deyar shujog nei. Amader page-e chokh rakhun, majhemoddhei amra giveaway o special discount ayojon kori!"
     }
   },
   {

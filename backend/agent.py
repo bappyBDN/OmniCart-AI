@@ -22,7 +22,7 @@ from backend import sentiment as mood
 from backend.commerce import escalate, get_customer, prepare_order, profile_dict, quote_product, save_profile
 from backend.catalog import (browse_catalog, catalog_summary, is_catalog_browse_question, is_catalog_count_question,
                              suggest_alternatives)
-from backend.catalog_state import money_text
+from backend.catalog_state import amount, money_text
 from backend.database_search import aggregate_question
 from backend.chat_memory import RECENT_MESSAGES, history_product_sources
 from backend.database import transaction
@@ -383,7 +383,7 @@ def focused_conversation(state, product, shop_id, customer_id):
 
     intent = state.get("intent")
     price = data.get("effective_price")
-    price_text = None if price is None else f"{price:,.2f}"
+    price_text = None if price is None else f"{amount(price)}"
     if intent == "currency":
         if price is None or not data.get("currency"):
             return reply((f"{name}-এর দাম এখনও বিক্রেতার নিশ্চিত করা হয়নি, তাই দাম বলতে পারব না।"
@@ -445,8 +445,8 @@ def focused_conversation(state, product, shop_id, customer_id):
                          {"kind": "quantity", "product_id": product_id})
         if result.get("error"):
             return reply("ড্রাফটটি এখনও তৈরি হয়নি। পণ্য ও পরিমাণ আবার নিশ্চিত করবেন?" if bangla else "The draft hasn't been created. Could you confirm the product and quantity?")
-        answer = (f"**{quantity} × {name}**-এর ড্রাফট প্রস্তুত—পণ্যমূল্য **৳{result['total_price']:,.2f}**। নিচের checkout review থেকে ফোন ও ঠিকানা যাচাই করে **Confirm order** চাপবেন। এটি এখনও অর্ডার নয়; কনফার্ম না করা পর্যন্ত স্টক কমবে না। ডেলিভারি/পেমেন্ট ফি এই অঙ্কে নেই।" if bangla else
-                  f"Your draft for **{quantity} × {name}** is ready: **৳{result['total_price']:,.2f}** in merchandise. Review the phone and delivery address in the checkout review, then press **Confirm order**. Nothing is ordered or deducted from stock until confirmation; delivery/payment fees are not included.")
+        answer = (f"**{quantity} × {name}**-এর ড্রাফট প্রস্তুত—পণ্যমূল্য **৳{amount(result['total_price'])}**। নিচের checkout review থেকে ফোন ও ঠিকানা যাচাই করে **Confirm order** চাপবেন। এটি এখনও অর্ডার নয়; কনফার্ম না করা পর্যন্ত স্টক কমবে না। ডেলিভারি/পেমেন্ট ফি এই অঙ্কে নেই।" if bangla else
+                  f"Your draft for **{quantity} × {name}** is ready: **৳{amount(result['total_price'])}** in merchandise. Review the phone and delivery address in the checkout review, then press **Confirm order**. Nothing is ordered or deducted from stock until confirmation; delivery/payment fees are not included.")
         return reply(answer, drafts=[result], tool_facts=[{"tool": "process_order_tool", "result": result}])
     if intent == "purpose" and str(data.get("category", "")).casefold() == "health":
         description = data.get("description") or ("বিস্তারিত বিবরণ নেই" if bangla else "No detailed description is listed")
@@ -935,14 +935,14 @@ def retrieve_node(state, config: RunnableConfig):
             similar_sources = []
             if is_bangla(state["query"]):
                 if stock >= qty:
-                    answer = (f"হ্যাঁ — {name}-এর {qty}টি স্টকে আছে। প্রতিটি ৳{price:,.2f} হিসেবে মোট ৳{total:,.2f}। "
+                    answer = (f"হ্যাঁ — {name}-এর {qty}টি স্টকে আছে। প্রতিটি ৳{amount(price)} হিসেবে মোট ৳{amount(total)}। "
                               "অর্ডারটি প্রস্তুত করব?")
                 else:
                     answer = (f"আপনার দরকার {qty}টি, তবে {name}-এর এখন স্টকে আছে {stock}টি। "
                               f"চাইলে {stock}টি নিতে সাহায্য করতে পারি, অথবা রিস্টকে এলে জানাব?")
             elif stock >= qty:
                 answer = (f"Yes — {qty} {'is' if qty == 1 else 'are'} available. "
-                          f"That's ৳{total:,.2f} at ৳{price:,.2f} each. Want me to prepare the order?")
+                          f"That's ৳{amount(total)} at ৳{amount(price)} each. Want me to prepare the order?")
             else:
                 from backend.catalog import suggest_similar
                 similar = suggest_similar(shop_id, data, 3)

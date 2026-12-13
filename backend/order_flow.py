@@ -24,6 +24,7 @@ from backend.conversation_state import get_state, set_order_state
 from backend.database import transaction
 from backend.records import OrderDetail
 from backend.retrieval import SIZE_WORDS, product_dict
+from backend.catalog_state import amount
 from models import Product
 
 FLOW_TTL = timedelta(minutes=30)
@@ -148,7 +149,7 @@ def _address(text):
 
 
 def _money(value):
-    return f"৳{value:,.2f}"
+    return f"৳{amount(value)}"
 
 
 def _variant_label(state):

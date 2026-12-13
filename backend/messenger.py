@@ -13,6 +13,7 @@ from backend.config import ROOT
 from backend.catalog_state import CURRENCY_SYMBOLS
 from backend.media import public_image_url
 from backend.product_links import public_product_url, public_order_url
+from backend.catalog_state import amount
 
 load_dotenv(ROOT / ".env")
 VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "omnichat_bappys_4001-try").strip()
@@ -220,7 +221,7 @@ def product_card(product):
     price = product.get("effective_price")
     if price is not None and currency:
         symbol = CURRENCY_SYMBOLS.get(currency)
-        details = [f"{symbol}{float(price):,.2f}" if symbol else f"{float(price):,.2f} {currency}"]
+        details = [f"{symbol}{amount(float(price))}" if symbol else f"{amount(float(price))} {currency}"]
     else:
         details = ["Price needs confirmation"]
     if stock is not None:

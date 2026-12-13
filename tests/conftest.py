@@ -33,9 +33,9 @@ def store(tmp_path, monkeypatch):
         db.add_all([Shop(shop_id="shop_01", shop_name="Test shop"), Shop(shop_id="other", shop_name="Other shop")])
         db.flush()
         root = Path(__file__).resolve().parents[1]
-        for p in json.loads((root / "Data" / "products.json").read_text(encoding="utf-8")):
+        for p in json.loads((root / "tests" / "fixtures" / "products.json").read_text(encoding="utf-8")):
             db.add(Product(**p, shop_id="shop_01"))
-        for p in json.loads((root / "Data" / "policies.json").read_text(encoding="utf-8")):
+        for p in json.loads((root / "tests" / "fixtures" / "policies.json").read_text(encoding="utf-8")):
             db.add(Policy(policy_type=p["topic"], policy_text=p["content"], shop_id="shop_01"))
         db.add(Product(product_id="OTHER_SECRET", name="Private Cotton Shirt", category="Apparel", price=1,
                        stock_count=50, shop_id="other", description="Only available to another shop"))

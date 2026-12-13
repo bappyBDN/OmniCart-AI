@@ -7,14 +7,20 @@ from models import Product
 CURRENCY_SYMBOLS = {"USD": "$", "BDT": "৳", "EUR": "€", "GBP": "£"}
 
 
+def amount(value):
+    """2200 -> "2,200"; 19.99 -> "19.99" (taka prices are usually whole)."""
+    value = float(value)
+    return f"{value:,.0f}" if abs(value - round(value)) < 0.005 else f"{value:,.2f}"
+
+
 def money_text(value, currency="BDT"):
     """Compact price string with the right symbol; never formats None as zero."""
     if value is None:
         return "price needs confirmation"
     symbol = CURRENCY_SYMBOLS.get(currency or "BDT")
     if symbol:
-        return f"{symbol}{value:,.2f}"
-    return f"{value:,.2f} {currency}"
+        return f"{symbol}{amount(value)}"
+    return f"{amount(value)} {currency}"
 
 
 def active_product():

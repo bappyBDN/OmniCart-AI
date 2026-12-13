@@ -13,6 +13,7 @@ from backend.notifications import enqueue
 from backend.records import Notification, OrderDraft
 from backend.retrieval import product_dict
 from backend.schemas import ProfileInput
+from backend.catalog_state import amount
 from models import Customer, Escalation, Order, Product
 
 
@@ -200,7 +201,7 @@ def confirm_order(customer_id, shop_id, draft_id, phone=None, address=None, name
         draft.order_id = order.order_id
         email_status = enqueue(db, f"order:{order.order_id}", customer.email, f"Order ORD_{order.order_id} received",
             f"Hello {customer.name},\nOrder ORD_{order.order_id}: {order.quantity} × {order.product_name}.\n"
-            f"Merchandise subtotal: ৳{order.total_price:,.2f}. Status: Pending.\nDelivery address: {customer.address}")
+            f"Merchandise subtotal: ৳{amount(order.total_price)}. Status: Pending.\nDelivery address: {customer.address}")
         return order_dict(order, email_status)
 
 

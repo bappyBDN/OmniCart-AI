@@ -173,23 +173,23 @@ def test_full_reported_conversation_and_checkout(client, complete_headers, store
     assert 'Chocolate' in colors['answer'] and colors['focus_product_id'] == 'SKU_140'
     purpose = send('ata kano khabo?')
     assert 'Protein Powder' in purpose['answer'] and purpose['locale'] == 'bn-Latn'
+    # The order is taken right in the chat (single size and flavour are filled in).
     buying = send('i wanna order this')
-    assert buying['pending_action']['kind'] == 'quantity' and not buying['drafts']
-    prepared = send('2')
-    assert len(prepared['drafts']) == 1
-    draft = prepared['drafts'][0]
-    assert draft['product_id'] == 'SKU_140' and draft['quantity'] == 2
-    assert draft['total_price'] == 89.98
+    assert buying['route'] == 'order_flow' and 'How many' in buying['answer']
+    summary = send('2')
+    assert 'order summary' in summary['answer'] and 'Qty: 2' in summary['answer']
+    assert [r['payload'] for r in summary['quick_replies']] == ['ORDER_CONFIRM', 'ORDER_EDIT', 'ORDER_CANCEL']
     # Only product-details generation and validation needed a model.
     assert len(model_calls) == 2
     with transaction() as db:
-        assert db.get(Product, ('shop_01', 'SKU_140')).stock_count == 12
+        assert db.get(Product, ('shop_01', 'SKU_140')).stock_count == 12  # nothing reserved yet
         assert db.query(Order).count() == 0 and db.query(SupportCase).count() == 0
-    receipt = client.post(f"/api/checkout/{draft['draft_id']}/confirm", headers=complete_headers)
-    assert receipt.status_code == 200
-    assert receipt.json()['total_price'] == 89.98
+    receipt = send('yes, confirm it')
+    assert 'Your order is confirmed.' in receipt['answer'] and 'Your order ID is ORD-1001.' in receipt['answer']
+    assert receipt['order']['total_price'] == 89.98
     with transaction() as db:
         assert db.get(Product, ('shop_01', 'SKU_140')).stock_count == 10
+        assert db.query(Order).one().status == 'Pending'
 
 
 def test_short_quantity_reply_keeps_bangla_and_rechecks_stock(store, no_model):

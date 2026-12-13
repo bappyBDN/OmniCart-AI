@@ -62,6 +62,11 @@ SCENARIOS = [
     ("typo", ["tshrt prise koto"]),
     ("voice", [("vai yoga mat er dam koto ar kon color e ache", {"input_mode": "voice"})]),
     ("thanks", ["Premium Cotton T-Shirt er dam koto?", "ok dhonnobad"]),
+    ("order_full_bn", ["vai premium cotton t-shirt ta nite chai", "L", "Navy Blue", "1 ta", "Rahim Uddin",
+                       "01712345678", "Bari 7, Road 3, Mirpur 10, Dhaka", "delivery koto dine pabo?",
+                       "ji confirm korun"]),
+    ("order_full_en", ["I'd like to order the yoga mat", "2", "Sara Ahmed", "01811223344",
+                       "Flat 4B, House 22, Road 11, Banani, Dhaka", "yes please confirm"]),
 ]
 
 

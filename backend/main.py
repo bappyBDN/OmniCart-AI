@@ -219,6 +219,14 @@ def chat(payload: ChatInput, background: BackgroundTasks, session=Depends(custom
         conversation_context.update(
             sentiment={**feeling.as_dict(), "escalate": mood.needs_escalation(feeling, streak)},
             channel=channel, visual_context=state["visual_context"], input_mode=payload.input_mode)
+        flow = None
+        if channel == "web" and not handoff and not payload.image:
+            # Orders are taken right in the chat: size -> colour -> quantity ->
+            # name -> phone -> address -> summary -> "confirm" -> order ID.
+            from backend.messenger_service import flow_for_text, record_flow_turn
+            flow = flow_for_text(session.customer_id, session.shop_id, query, "web")
+            if flow and not flow.passthrough:
+                return record_flow_turn(session.customer_id, payload.request_id, query, flow, feeling, channel="web")
         if handoff:
             response = {"answer": "", "status": "queued_for_human",
                         "sources": [], "drafts": [], "trace": [{"node": "handoff", "detail": "Routed to human support"}],
@@ -235,6 +243,15 @@ def chat(payload: ChatInput, background: BackgroundTasks, session=Depends(custom
                 response = {"answer": answer, "handoff": case, "sources": [], "drafts": [],
                     "trace": [{"node": "handoff", "detail": "Runtime recovery queued for human review"}],
                     "route": "human", "degraded": True, "usage": {}, "latency_ms": 0}
+        if channel == "web" and not handoff and response.get("answer") and not response.get("handoff"):
+            from backend.messenger_service import flow_after_agent
+            if flow and flow.passthrough:
+                # A side question mid-order: answer it, then say where the order stands.
+                response = {**response, "answer": response["answer"] + "\n\n" + flow.text,
+                            "quick_replies": flow.quick_replies}
+            elif (started := flow_after_agent(session.customer_id, session.shop_id, query, response, "web")):
+                response = {**response, "answer": started.text, "quick_replies": started.quick_replies,
+                            "drafts": [], "route": "order_flow", "focus_product_id": started.product_id}
         with transaction() as db:
             paused_now = get_customer(db, session.customer_id, session.shop_id).human_intervention
             if paused_now and not response.get("handoff"):

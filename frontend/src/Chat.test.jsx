@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import Chat, { ProductCards, SourceList, visibleText } from './Chat'
+import Chat, { ProductCards, QuickReplies, SourceList, visibleText } from './Chat'
 
 afterEach(cleanup)
 
@@ -51,5 +51,15 @@ describe('visibleText', () => {
   it('hides internal source tags from customers', () => {
     expect(visibleText('Delivery takes 3 days. [edgecase:del_time_001]')).toBe('Delivery takes 3 days.')
     expect(visibleText('- **Shirt** — ৳25 [product:SKU_101]\n- Mug [policy:POL_1]')).toBe('- **Shirt** — ৳25\n- Mug')
+  })
+})
+
+describe('QuickReplies', () => {
+  it('sends the tapped choice as the customer reply', () => {
+    const onPick = vi.fn()
+    render(<QuickReplies replies={[{ title: '✅ কনফার্ম', payload: 'ORDER_CONFIRM' }, { content_type: 'user_phone_number' }]} onPick={onPick} />)
+    fireEvent.click(screen.getByText('✅ কনফার্ম'))
+    expect(onPick).toHaveBeenCalledWith('✅ কনফার্ম')
+    expect(screen.getAllByRole('button')).toHaveLength(1)
   })
 })

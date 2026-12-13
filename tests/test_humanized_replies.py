@@ -134,3 +134,68 @@ def test_tool_results_drop_unfilled_edgecase_templates(monkeypatch):
                               {"configurable": {"customer_id": 1, "shop_id": "shop_01"}})
     assert [s["id"] for s in result["sources"]] == ["policy:2"]
     assert "120/150" not in result["messages"][0].content
+
+
+def test_banglish_customer_orders_in_web_chat_and_gets_order_id(client, headers, store, monkeypatch):
+    """A new customer orders by chatting only; "ji confirm korun" places the order."""
+    from uuid import uuid4
+    from backend.database import transaction
+    from backend.records import OrderDetail
+    from models import Order, Product
+    monkeypatch.setattr(agent, "chat_model", lambda **kw: (_ for _ in ()).throw(AssertionError("no model needed")))
+
+    def send(text):
+        response = client.post("/api/chat", headers=headers, json={"message": text, "request_id": str(uuid4())})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    before = None
+    with transaction() as db:
+        before = db.get(Product, ("shop_01", "SKU_101")).stock_count
+    size = send("Premium Cotton T-Shirt order korte chai")
+    assert size["route"] == "order_flow" and "কোন সাইজে" in size["answer"]
+    assert [r["title"] for r in size["quick_replies"]] == ["M", "L", "XL"]
+    assert "কোন রঙটা" in send("M")["answer"]
+    assert "কয়টি" in send("Black")["answer"]
+    assert "পুরো নাম" in send("2 ta")["answer"]
+    assert "মোবাইল নম্বর" in send("Amina Rahman")["answer"]
+    assert "ঠিকানা" in send("01712345678")["answer"]
+    summary = send("House 12, Road 5, Dhanmondi, Dhaka")["answer"]
+    assert "মিলিয়ে নিন" in summary and "Premium Cotton T-Shirt (M, Black)" in summary and "Dhanmondi" in summary
+    with transaction() as db:
+        assert db.get(Product, ("shop_01", "SKU_101")).stock_count == before  # nothing reserved yet
+    receipt = send("ji confirm korun")["answer"]
+    assert receipt.startswith("ধন্যবাদ, Amina! 🎉") and "আপনার অর্ডার আইডি: ORD-1001" in receipt
+    with transaction() as db:
+        order = db.query(Order).one()
+        assert order.quantity == 2 and order.status == "Pending"
+        assert db.get(OrderDetail, order.order_id).channel == "web"
+        assert db.get(Product, ("shop_01", "SKU_101")).stock_count == before - 2
+
+
+def test_order_is_not_placed_when_customer_says_no(client, headers, store, monkeypatch):
+    from uuid import uuid4
+    from backend.database import transaction
+    from models import Order
+    monkeypatch.setattr(agent, "chat_model", lambda **kw: (_ for _ in ()).throw(AssertionError("no model needed")))
+
+    def send(text):
+        return client.post("/api/chat", headers=headers, json={"message": text, "request_id": str(uuid4())}).json()
+
+    for text in ("I want to order the Leather Wallet", "1", "Amina Rahman", "01712345678", "House 12, Road 5, Dhanmondi, Dhaka"):
+        send(text)
+    assert "Confirm" in send("not yet")["answer"]  # asks again, places nothing
+    assert "cancelled" in send("cancel")["answer"]
+    with transaction() as db:
+        assert db.query(Order).count() == 0
+
+
+def test_natural_buying_phrases_and_confirmations():
+    from backend.order_flow import _clean, _confirms
+    assert purchase_request("vai premium cotton t-shirt ta nite chai")
+    assert purchase_request("এটা নিতে চাই")
+    assert not purchase_request("Ami ki delivery man-er shamne product khule check kore nite parbo?")
+    for text in ("yes", "ji confirm korun", "হ্যাঁ অর্ডার দিন", "ok vai", "জি", "✅ কনফার্ম", "Confirm Order"):
+        assert _confirms(_clean(text)), text
+    for text in ("no", "না, দাঁড়ান", "not yet", "wait", "Amina"):
+        assert not _confirms(_clean(text)), text

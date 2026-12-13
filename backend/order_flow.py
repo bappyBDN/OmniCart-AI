@@ -32,12 +32,29 @@ STEPS = ("size", "color", "quantity", "name", "phone", "address", "confirm")
 
 CANCEL = re.compile(r"^\s*(?:cancel(?: order| it)?|stop|never ?mind|nevermind|forget it|no thanks|"
                     r"বাতিল|থাক|লাগবে না|cancel koro|bad dao)\s*[.!।]?\s*$", re.I)
-YES = re.compile(r"^\s*(?:yes|yep|yeah|yup|ok(?:ay)?|sure|confirm(?: order| it)?|place (?:the |my )?order|go ahead|done|"
-                 r"হ্যাঁ|হ্যা|জি|ঠিক আছে|কনফার্ম|confirm koro|ji)\s*[.!।]?\s*$", re.I)
 EDIT = re.compile(r"\b(?:change|edit|update|wrong|correct)\b|পরিবর্তন|ভুল", re.I)
 QUESTION = re.compile(r"\?|^\s*(?:what|how|when|where|why|which|who|do|does|is|are|can|could|will|would)\b|"
                       r"(?:কি|কী|কেন|কিভাবে|কখন|কোথায়)\s*[?？]?\s*$", re.I)
 BN_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
+NEGATIVE = re.compile(r"\b(?:no|not|don'?t|nah|na|cancel|wait)\b|(?:^|\s)(?:না|নাহ|বাতিল|দাঁড়ান)(?=$|[\s,।!.?])", re.I)
+AFFIRM = re.compile(
+    r"\b(?:yes|yep|yeah|yup|ok(?:ay)?|sure|confirm\w*|place|go ahead|done|correct|right|perfect|ha+|hae|hya|ji+|jee|"
+    r"thik ache|order (?:din|den|koren|korun|dao|koro|kore din))\b|"
+    r"(?:^|\s)(?:হ্যাঁ|হ্যা|জি|জ্বি|ঠিক আছে|কনফার্ম|অর্ডার\s*(?:দিন|দেন|করুন|করেন|দাও|কনফার্ম))(?=$|[\s,।!.?])", re.I)
+
+
+def _confirms(text):
+    """'yes', 'ji confirm korun', 'হ্যাঁ অর্ডার দিন', 'ok vai' — a short reply that agrees."""
+    value = " ".join((text or "").split())
+    return bool(value) and len(value.split()) <= 8 and not NEGATIVE.search(value) and bool(AFFIRM.search(value))
+
+
+def _clean(text):
+    """Web chips and Messenger titles start with emoji ("✅ কনফার্ম"); match on the words."""
+    return re.sub(r"^[^\w\u0980-\u09ff]+", "", text or "").strip()
+
+
+
 NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
                 "nine": 9, "ten": 10, "ekta": 1, "duita": 2, "tinta": 3, "একটি": 1, "একটা": 1, "দুইটি": 2, "দুটো": 2, "তিনটি": 3}
 
@@ -140,18 +157,21 @@ def _ask(state, product, profile, locale):
         state["color"] = colors[0]
     if sizes and not state.get("size"):
         state["step"] = "size"
-        return FlowReply(f"{name} — কোন সাইজ নেবেন? ({', '.join(sizes)})" if bn else
-                         f"Great choice! Which size would you like for the {name}? We have {', '.join(sizes)}.",
+        return FlowReply(f"দারুণ পছন্দ! 😊 {name} কোন সাইজে নেবেন? আছে: {', '.join(sizes)}" if bn else
+                         f"Great choice! 😊 Which size would you like for the {name}? We have {', '.join(sizes)}.",
                          [_qr(s, f"SIZE:{s}") for s in sizes[:MAX_QUICK_REPLIES]], product["product_id"])
     if colors and not state.get("color"):
         state["step"] = "color"
-        return FlowReply(f"কোন রঙটা পছন্দ? ({', '.join(colors)})" if bn else
-                         f"And which color? It comes in {', '.join(colors)}.",
+        flavour = str(product.get("category", "")).casefold() in ("health", "grocery", "food")
+        return FlowReply((f"কোন ফ্লেভারটা নেবেন? আছে: {', '.join(colors)}" if flavour else
+                          f"কোন রঙটা নেবেন? আছে: {', '.join(colors)}") if bn else
+                         (f"And which flavour would you like? We have {', '.join(colors)}." if flavour else
+                          f"And which color would you like? It comes in {', '.join(colors)}."),
                          [_qr(c, f"COLOR:{c}") for c in colors[:MAX_QUICK_REPLIES]], product["product_id"])
     if not state.get("quantity"):
         state["step"] = "quantity"
         options = [n for n in (1, 2, 3) if n <= product["stock_count"]]
-        return FlowReply("কয়টি লাগবে?" if bn else "How many would you like?",
+        return FlowReply("কয়টি নেবেন?" if bn else "How many would you like?",
                          [_qr(str(n), f"QTY:{n}") for n in options], product["product_id"])
     use_saved = not state.get("editing")
     for key, value in (("name", profile.get("name")), ("phone", profile.get("phone")), ("address", profile.get("address"))):
@@ -160,17 +180,17 @@ def _ask(state, product, profile, locale):
             state.setdefault("prefilled", []).append(key)
     if not state.get("name"):
         state["step"] = "name"
-        return FlowReply("অর্ডারটা কার নামে হবে? আপনার পুরো নাম লিখুন।" if bn else
-                         "Perfect. What's the full name for the order?", [], product["product_id"])
+        return FlowReply("অর্ডারটি কনফার্ম করতে আপনার পুরো নামটা বলবেন?" if bn else
+                         "Perfect! To place the order, may I have your full name?", [], product["product_id"])
     if not state.get("phone"):
         state["step"] = "phone"
-        return FlowReply("ডেলিভারির জন্য আপনার ফোন নম্বরটা দিন।" if bn else
+        return FlowReply("ধন্যবাদ! ডেলিভারির জন্য আপনার মোবাইল নম্বরটা দিন (যেমন 01712345678)।" if bn else
                          "Thanks! What's the best phone number for delivery updates?",
                          [{"content_type": "user_phone_number"}], product["product_id"])
     if not state.get("address"):
         state["step"] = "address"
-        return FlowReply("পুরো ডেলিভারি ঠিকানাটা লিখুন (বাসা, রোড, এলাকা, শহর)।" if bn else
-                         "And the full delivery address? (house, road, area, city)", [], product["product_id"])
+        return FlowReply("আর পুরো ডেলিভারি ঠিকানাটা লিখুন — বাসা/ফ্ল্যাট, রোড, এলাকা ও জেলা।" if bn else
+                         "And the full delivery address, please? (house, road, area, city)", [], product["product_id"])
     state["step"] = "confirm"
     return _summary(state, product, locale)
 
@@ -180,15 +200,17 @@ def _summary(state, product, locale):
     qty, unit = state["quantity"], product["effective_price"]
     variant = _variant_label(state)
     if bn:
-        lines = ["আপনার অর্ডারের সারসংক্ষেপ:", f"🛍 {product['name']}" + (f" ({variant})" if variant else ""),
+        lines = ["অর্ডারটা একবার মিলিয়ে নিন 👇", f"🛍 {product['name']}" + (f" ({variant})" if variant else ""),
                  f"পরিমাণ: {qty} × {_money(unit)} = {_money(unit * qty)}", f"নাম: {state['name']}",
                  f"ফোন: {state['phone']}", f"ঠিকানা: {state['address']}",
-                 "(পণ্যের মোট দাম; ডেলিভারি চার্জ থাকলে দোকান জানিয়ে দেবে।)", "কনফার্ম করব?"]
+                 "(এটি পণ্যের মোট দাম; ডেলিভারি চার্জ থাকলে আমাদের টিম জানিয়ে দেবে।)",
+                 "সব ঠিক থাকলে “কনফার্ম” লিখুন, কিছু বদলাতে চাইলে “পরিবর্তন” লিখুন।"]
     else:
-        lines = ["Here's your order summary:", f"🛍 {product['name']}" + (f" ({variant})" if variant else ""),
+        lines = ["Here's your order summary — please check it 👇", f"🛍 {product['name']}" + (f" ({variant})" if variant else ""),
                  f"Qty: {qty} × {_money(unit)} = {_money(unit * qty)}", f"Name: {state['name']}",
                  f"Phone: {state['phone']}", f"Deliver to: {state['address']}",
-                 "(Merchandise total; the shop will confirm any delivery charge.)", "Shall I confirm it?"]
+                 "(Merchandise total; our team will confirm any delivery charge.)",
+                 "If everything looks right, just reply \"Confirm\" — or \"Change\" to edit your details."]
     replies = [_qr("✅ Confirm Order" if not bn else "✅ কনফার্ম", "ORDER_CONFIRM"),
                _qr("✏️ Change details" if not bn else "✏️ পরিবর্তন", "ORDER_EDIT"),
                _qr("❌ Cancel" if not bn else "❌ বাতিল", "ORDER_CANCEL")]
@@ -199,14 +221,15 @@ def _reminder(state, locale):
     bn = _bn(locale)
     step = state.get("step")
     labels = {"size": ("size", "সাইজ"), "color": ("color", "রঙ"), "quantity": ("quantity", "পরিমাণ"),
-              "name": ("full name", "পুরো নাম"), "phone": ("phone number", "ফোন নম্বর"),
+              "name": ("full name", "পুরো নাম"), "phone": ("phone number", "মোবাইল নম্বর"),
               "address": ("delivery address", "ডেলিভারি ঠিকানা")}
     if step == "confirm":
-        return "আপনার অর্ডারটা কনফার্মের অপেক্ষায় আছে — তৈরি হলে “কনফার্ম” লিখুন।" if bn else \
-            "Your order is still waiting — just tap Confirm Order whenever you're ready."
+        return ("আপনার অর্ডারটা কনফার্মের অপেক্ষায় আছে — তৈরি হলে “কনফার্ম” লিখুন 😊" if bn else
+                "Your order is still waiting — just reply \"Confirm\" whenever you're ready 😊")
     en, bangla = labels.get(step, ("details", "তথ্য"))
-    return (f"আপনার অর্ডারটা চালু আছে — সুবিধামতো {bangla} পাঠান।" if bn else
+    return (f"(আপনার অর্ডারটা চালু আছে — সুবিধামতো {bangla} পাঠান, বা বাতিল করতে “বাতিল” লিখুন।)" if bn else
             f"(We're still on your order — send your {en} whenever you're ready, or say cancel.)")
+
 
 
 # ------------------------------------------------------------------ entry point
@@ -217,7 +240,7 @@ def _profile(db, customer_id, shop_id):
             "paused": bool(customer.human_intervention)}
 
 
-def start(customer_id, shop_id, product_id, text="", locale="en", quantity=None):
+def start(customer_id, shop_id, product_id, text="", locale="en", quantity=None, channel="messenger"):
     """Begin (or restart) the flow for a product, using anything already in `text`."""
     with transaction() as db:
         product = _load_product(db, shop_id, product_id)
@@ -233,7 +256,7 @@ def start(customer_id, shop_id, product_id, text="", locale="en", quantity=None)
                              f"Sorry, the {product['name']} is sold out right now. Want me to suggest something similar?",
                              [], product_id, done=True)
         now = datetime.utcnow().isoformat()
-        state = {"product_id": product_id, "started_at": now, "updated_at": now, "locale": locale,
+        state = {"product_id": product_id, "started_at": now, "updated_at": now, "locale": locale, "channel": channel,
                  "size": _match_option(text, product.get("sizes") or []),
                  "color": _match_option(text, product.get("colors") or [])}
         named = quantity or _quantity_in_order_text(text)
@@ -258,22 +281,26 @@ def active_state(customer_id, shop_id):
         return state
 
 
-def handle(customer_id, shop_id, text, payload=None, focus_product_id=None, locale="en"):
+def handle(customer_id, shop_id, text, payload=None, focus_product_id=None, locale=None, channel="messenger"):
     """Return a FlowReply, or None when the order flow is not involved."""
+    from backend.language import normalize_query
     payload = (payload or "").strip()
+    text = _clean(text)
+    # Reply in the customer's own language (Banglish counts as Bangla).
+    locale = locale or (normalize_query(text).locale if text else "en")
     if payload.startswith("ORDER_NOW:"):
-        return start(customer_id, shop_id, payload.split(":", 1)[1], "", locale)
+        return start(customer_id, shop_id, payload.split(":", 1)[1], "", locale, channel=channel)
     state = active_state(customer_id, shop_id)
     if not state:
         if focus_product_id and purchase_request(text or ""):
-            return start(customer_id, shop_id, focus_product_id, text, locale)
+            return start(customer_id, shop_id, focus_product_id, text, locale, channel=channel)
         return None
     locale = state.get("locale", locale)
     bn = _bn(locale)
     if payload == "ORDER_CANCEL" or CANCEL.match(text or ""):
         with transaction() as db:
             set_order_state(db, customer_id, shop_id, {})
-        return FlowReply("ঠিক আছে, অর্ডারটা বাতিল করলাম। আর কিছু দেখাতে পারি?" if bn else
+        return FlowReply("ঠিক আছে, অর্ডারটা বাতিল করে দিলাম 🙂 আর কিছু দেখাতে পারি?" if bn else
                          "No problem — I've cancelled that order. Anything else I can help you find?", [], done=True)
     with transaction() as db:
         product = _load_product(db, shop_id, state["product_id"])
@@ -305,6 +332,11 @@ def handle(customer_id, shop_id, text, payload=None, focus_product_id=None, loca
 
 def _accept(step, state, product, text, payload):
     """Store a valid answer for `step`. Return True/'edit'/'confirm', or None if invalid."""
+    if step in ("size", "color") and not payload:
+        # "2 ta" while we ask for the size: keep the quantity, then ask the size again.
+        named = _quantity_in_order_text(text)
+        if named and 1 <= named <= product["stock_count"] and not state.get("quantity"):
+            state["quantity"] = named
     if step == "size":
         value = _match_option(text, product.get("sizes") or [], payload, "SIZE:")
         if value:
@@ -339,10 +371,10 @@ def _accept(step, state, product, text, payload):
             state["address"] = value
         return True if value else None
     if step == "confirm":
-        if payload == "ORDER_CONFIRM" or YES.match(text or ""):
-            return "confirm"
         if payload == "ORDER_EDIT" or EDIT.search(text or ""):
             return "edit"
+        if payload == "ORDER_CONFIRM" or _confirms(text):
+            return "confirm"
         return None
     return None
 
@@ -418,23 +450,31 @@ def _place(customer_id, shop_id, state, locale):
     code = order_code(receipt["order_id"])
     variant = {k: state[k] for k in ("size", "color") if state.get(k)}
     with transaction() as db:
-        db.add(OrderDetail(order_id=receipt["order_id"], shop_id=shop_id, order_code=code, channel="messenger",
+        channel = state.get("channel") or "messenger"
+        db.add(OrderDetail(order_id=receipt["order_id"], shop_id=shop_id, order_code=code, channel=channel,
                            variant=variant, customer_name=state["name"], phone=state["phone"],
                            delivery_address=state["address"]))
         set_order_state(db, customer_id, shop_id, {})
         escalation.enqueue_alerts(db, f"order:{receipt['order_id']}", {
-            "type": "order", "order_code": code, "customer_id": customer_id, "channel": "messenger",
+            "type": "order", "order_code": code, "customer_id": customer_id, "channel": channel,
             "product_name": receipt["product_name"], "quantity": receipt["quantity"],
             "variant_label": f"({_variant_label(state)})" if variant else "", "total_price": receipt["total_price"],
             "customer_name": state["name"], "phone": state["phone"], "address": state["address"]})
     variant_text = f" ({_variant_label(state)})" if variant else ""
+    first = state["name"].split()[0] if state.get("name") else ""
     if bn:
-        text = (f"🎉 অর্ডার কনফার্ম হয়েছে! অর্ডার নম্বর: {code}\n{receipt['quantity']} × {receipt['product_name']}{variant_text}\n"
-                f"মোট: {_money(receipt['total_price'])}\nডেলিভারি: {state['name']}, {state['phone']}\n{state['address']}\n"
-                f"শিপ হলে এখানেই জানাব। যেকোনো সময় “track {code}” লিখে আপডেট জানতে পারবেন।")
+        text = (f"ধন্যবাদ{', ' + first if first else ''}! 🎉 আপনার অর্ডারটি সফলভাবে কনফার্ম হয়েছে।\n"
+                f"আপনার অর্ডার আইডি: {code}\n\n"
+                f"🛍 {receipt['quantity']} × {receipt['product_name']}{variant_text}\n"
+                f"মোট: {_money(receipt['total_price'])} (ডেলিভারি চার্জ থাকলে আমাদের টিম জানিয়ে দেবে)\n"
+                f"📍 {state['address']}\n📞 {state['phone']}\n\n"
+                f"অর্ডারের খবর জানতে যেকোনো সময় “track {code}” লিখুন। আমাদের সাথে কেনাকাটার জন্য আবারও ধন্যবাদ! 😊")
     else:
-        text = (f"🎉 Your order is confirmed! Order ID: {code}\n{receipt['quantity']} × {receipt['product_name']}{variant_text}\n"
-                f"Total: {_money(receipt['total_price'])}\nDelivering to: {state['name']}, {state['phone']}\n{state['address']}\n"
-                f"We'll message you here when it ships — just say \"track {code}\" anytime for an update.")
+        text = (f"Thank you{', ' + first if first else ''}! 🎉 Your order is confirmed.\n"
+                f"Your order ID is {code}.\n\n"
+                f"🛍 {receipt['quantity']} × {receipt['product_name']}{variant_text}\n"
+                f"Total: {_money(receipt['total_price'])} (our team will confirm any delivery charge)\n"
+                f"📍 {state['address']}\n📞 {state['phone']}\n\n"
+                f"Just say \"track {code}\" anytime to check on it. Thanks so much for shopping with us! 😊")
     return FlowReply(text, [], pid, done=True, order={**receipt, "order_code": code, "variant": variant,
                                                       "customer_name": state["name"], "address": state["address"]})

@@ -17,6 +17,7 @@ deduplication and failure visibility, but a crash before the first insert can lo
 an acknowledged event. See docs/messenger.md for deployment/recovery limits.
 """
 import logging
+import re
 import os
 import threading
 from types import SimpleNamespace
@@ -118,13 +119,42 @@ def _product_source(shop_id, product_id):
             "content": data["name"], "data": data, "retrieval": "order_flow"}
 
 
-def record_flow_turn(customer_id, request_id, user_text, flow, feeling):
+def flow_for_text(customer_id, shop_id, text, channel, postback=None):
+    """The order form's reply to this message, or None if the agent should answer.
+
+    Shared by Messenger and the website chat so both take orders the same way."""
+    if _bypass_flow(text):
+        return None
+    focus = None
+    if not postback and purchase_request(text or "") and not order_flow.active_state(customer_id, shop_id):
+        focus = current_focus(customer_id, shop_id, text)
+    return order_flow.handle(customer_id, shop_id, text, payload=postback, focus_product_id=focus, channel=channel)
+
+
+def flow_after_agent(customer_id, shop_id, text, response, channel):
+    """When the agent starts a purchase (a draft, or "how many?"/"what name?"),
+    continue in the order form so the customer can confirm right in the chat."""
+    action = response.get("pending_action") or {}
+    product_id, quantity = None, None
+    if response.get("drafts"):
+        product_id, quantity = response["drafts"][-1]["product_id"], response["drafts"][-1].get("quantity")
+    elif action.get("kind") in ("quantity", "name") and action.get("product_id"):
+        product_id, quantity = action["product_id"], action.get("quantity")
+    if not product_id:
+        return None
+    started = order_flow.start(customer_id, shop_id, product_id, text, response.get("locale", "en"),
+                               quantity=quantity, channel=channel)
+    return started if started and not started.done else None
+
+
+def record_flow_turn(customer_id, request_id, user_text, flow, feeling, channel="messenger"):
     """Persist an order-flow turn like any chat turn (memory, admin view, dedupe)."""
     source = _product_source(settings.shop_id, flow.product_id) if flow.product_id else None
     response = {"answer": flow.text, "sources": [source] if source else [], "drafts": [],
-                "trace": [{"node": "order_flow", "detail": "Messenger order form step"}],
+                "trace": [{"node": "order_flow", "detail": f"{channel.title()} order form step"}],
                 "route": "order_flow", "degraded": False, "usage": {}, "latency_ms": 0,
                 "focus_product_id": flow.product_id, "show_images": False, "quick_replies": flow.quick_replies,
+                "locale": "bn" if re.search(r"[\u0980-\u09ff]", flow.text or "") else "en",
                 "order": flow.order, "sentiment": feeling.as_dict()}
     with transaction() as db:
         existing = db.query(ChatTurn).filter_by(customer_id=customer_id, request_id=str(request_id)).first()
@@ -133,12 +163,12 @@ def record_flow_turn(customer_id, request_id, user_text, flow, feeling):
         user_row = ChatHistory(sender="user", message_text=user_text, customer_id=customer_id, shop_id=settings.shop_id)
         db.add(user_row)
         db.flush()
-        record_sentiment(db, customer_id, settings.shop_id, feeling, "messenger", user_row.message_id)
+        record_sentiment(db, customer_id, settings.shop_id, feeling, channel, user_row.message_id)
         reply = ChatHistory(sender="ai", message_text=flow.text, customer_id=customer_id, shop_id=settings.shop_id)
         db.add(reply)
         db.flush()
         response["message_id"] = reply.message_id
-        remember_turn(db, customer_id, settings.shop_id, response, "messenger")
+        remember_turn(db, customer_id, settings.shop_id, response, channel)
         db.add(ChatTurn(customer_id=customer_id, request_id=str(request_id), response=response))
     return response
 
@@ -171,11 +201,7 @@ def generate_reply(page_id, sender_id, message_id, text, background, image=None,
             if postback and postback.startswith("DETAILS:"):
                 text = _details_text(settings.shop_id, postback.split(":", 1)[1]) or text
             else:
-                focus = None
-                if (not postback and purchase_request(text or "")
-                        and not order_flow.active_state(customer_id, settings.shop_id)):
-                    focus = current_focus(customer_id, settings.shop_id, text)
-                flow = order_flow.handle(customer_id, settings.shop_id, text, payload=postback, focus_product_id=focus)
+                flow = flow_for_text(customer_id, settings.shop_id, text, "messenger", postback=postback)
                 if flow is None and postback and postback.startswith(FLOW_PAYLOADS):
                     flow = order_flow.FlowReply("That order form has expired — tap Order Now on the product to start again.",
                                                 done=True)
@@ -186,12 +212,10 @@ def generate_reply(page_id, sender_id, message_id, text, background, image=None,
         if flow and flow.passthrough and answer:
             # The agent answered a side question; remind the customer where the order stands.
             return {**response, "answer": answer + "\n\n" + flow.text, "quick_replies": flow.quick_replies}
-        if response.get("drafts") and answer and not paused:
-            # The agent proposed a quantity; continue in the Messenger order form.
-            draft = response["drafts"][-1]
-            started = order_flow.start(customer_id, settings.shop_id, draft["product_id"], text,
-                                       response.get("locale", "en"), quantity=draft.get("quantity"))
-            if started and not started.done:
+        if answer and not paused and response.get("route") != "order_flow":
+            # The agent started a purchase; continue in the Messenger order form.
+            started = flow_after_agent(customer_id, settings.shop_id, text, response, "messenger")
+            if started:
                 return {**response, "answer": started.text, "quick_replies": started.quick_replies}
         return {**response, "answer": answer}
 

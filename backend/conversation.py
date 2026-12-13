@@ -132,7 +132,11 @@ def purchase_request(query):
     return bool(re.search(
         r"\b(?:buy|purchase|order|take)\b|কিনতে|কিনব|নেব|নিব|অর্ডার\s*(?:কর|দে|দি|চাই)", text)
         # "nite chai" (want to take) — but not "check kore nite parbo?" (may I check?)
-        or re.search(r"\b(?:nite|kinte|nete)\s+(?:chai|chay|chacchi|icche)\b|নিতে\s*চাই", query.casefold()))
+        or re.search(r"\b(?:nite|kinte|nete)\s+(?:chai|chay|chacchi|icche)\b|নিতে\s*চাই", query.casefold())
+        # "eta lagbe", "2 ta lagbe", "L size ta lagbe" — but not "ki lagbe?" / "koto din lagbe?"
+        or (re.search(r"\blagbe\b|লাগবে", query.casefold()) and "?" not in query and len(query.split()) <= 6
+            and not re.search(r"\blagbe\s+na\b|লাগবে\s*না", query.casefold())
+            and not re.search(r"\b(?:ki|kি|koto|kotodin|koydin|din|somoy|charge|taka)\b|কী|কি|কত|দিন|সময়|চার্জ", query.casefold())))
 
 
 def referential_question(query):

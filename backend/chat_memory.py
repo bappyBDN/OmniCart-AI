@@ -60,6 +60,8 @@ def load_conversation(db, customer_id, shop_id):
     ).order_by(ChatTurn.id.desc()).limit(RECENT_TURNS).all()
     last_response = (turns[0].response or {}) if turns else {}
     context = {key: last_response[key] for key in ("pending_action", "locale") if key in last_response}
+    from backend import context_engine
+    context["session"] = context_engine.load(db, customer_id)
     context["allow_history_recovery"] = not bool(turns)
     return history, _previous_sources(turns), context
 

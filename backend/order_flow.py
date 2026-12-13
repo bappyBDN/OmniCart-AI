@@ -114,7 +114,18 @@ def _name(text):
     letters = [c for c in candidate if c.isalpha()]
     if not 2 <= len(candidate) <= 80 or len(letters) < 2 or re.search(r"\d|@|http", candidate) or len(candidate.split()) > 6:
         return None
+    # Commands and chat words are not names ("confirm", "ok", "change", "ji", "dam koto").
+    if NOT_NAME.search(candidate):
+        return None
     return candidate
+
+
+NOT_NAME = re.compile(
+    r"^\s*(?:confirm\w*|ok(?:ay)?|yes|no|na|ji|jee|hmm+|thanks?|change|edit|cancel|order|done|hi|hello|"
+    r"kon(?:firm)?|thik ache|acha|accha)\s*[.!।]*\s*$|\b(?:price|dam|koto|size|color|colour|delivery|"
+    r"address|thikana|phone|number|stock|ache|nibo|lagbe|kinbo)\b|"
+    r"(?<![\u0980-\u09ff])(?:কনফার্ম|ঠিক আছে|জি|হ্যাঁ|না|ধন্যবাদ|বাতিল|পরিবর্তন|দাম|কত|সাইজ|ঠিকানা|নম্বর|ডেলিভারি)"
+    r"(?![\u0980-\u09ff])", re.I)
 
 
 def _phone(text, payload=None):
@@ -236,8 +247,14 @@ def _reminder(state, locale):
 
 def _profile(db, customer_id, shop_id):
     customer = get_customer(db, customer_id, shop_id)
-    return {"name": customer.name, "phone": customer.phone_number, "address": customer.address,
-            "paused": bool(customer.human_intervention)}
+    profile = {"name": customer.name, "phone": customer.phone_number, "address": customer.address,
+               "paused": bool(customer.human_intervention)}
+    # Details the customer shared earlier in the chat ("amar nam Rahim, number 017…").
+    from backend import context_engine
+    for key, value in context_engine.load(db, customer_id)["customer_info"].items():
+        if value and not profile.get(key):
+            profile[key] = value
+    return profile
 
 
 def start(customer_id, shop_id, product_id, text="", locale="en", quantity=None, channel="messenger"):
@@ -260,6 +277,15 @@ def start(customer_id, shop_id, product_id, text="", locale="en", quantity=None,
                  "size": _match_option(text, product.get("sizes") or []),
                  "color": _match_option(text, product.get("colors") or [])}
         named = quantity or _quantity_in_order_text(text)
+        # Remembered from earlier in the chat: "L size ache?", "black ta", "amar nam Rahim, 017…"
+        from backend import context_engine
+        session = context_engine.load(db, customer_id)
+        chosen = session["active_product"] if session["active_product"].get("product_code") == product_id else {}
+        if not state["size"] and chosen.get("selected_size") in (product.get("sizes") or []):
+            state["size"] = chosen["selected_size"]
+        if not state["color"] and chosen.get("selected_color") in (product.get("colors") or []):
+            state["color"] = chosen["selected_color"]
+        named = named or chosen.get("quantity")
         if named and 1 <= named <= product["stock_count"]:
             state["quantity"] = named
         reply = _ask(state, product, profile, locale)

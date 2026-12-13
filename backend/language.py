@@ -58,7 +58,7 @@ STRONG_MARKERS = {
     "keno", "kano", "khabo", "khawa", "khete", "nibo", "nebo", "kinbo", "kinte",
     "korte", "bolo", "bolen", "taka", "tk",
     # Everyday Banglish verbs, pronouns and particles (none is an English word).
-    "ami", "amra", "apnara", "apnar", "tumi", "tomar", "kon", "kivabe", "kemne", "kemon", "kobe",
+    "ami", "amra", "apnara", "er", "tar", "apnar", "tumi", "tomar", "kon", "kivabe", "kemne", "kemon", "kobe",
     "parbo", "jabe", "korbo", "korle", "korechi", "dite", "nite", "deya", "debo", "dibo", "diben",
     "hoyeche", "hoye", "peyechi", "pathiyechen", "esheche", "dekhlam", "dekhacche", "kintu", "ektu",
     "komano", "lagbe", "naki", "nai", "nei", "bhul", "vul", "valo", "bhalo", "khub", "bolte",

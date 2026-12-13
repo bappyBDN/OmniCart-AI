@@ -123,6 +123,7 @@ SPECIALISTS = {
 class AgentState(TypedDict, total=False):
     gate: dict                 # gatekeeper decision (backend.gatekeeper)
     gate_reply: str            # direct reply for greetings / off-topic messages
+    context_reply: str         # context engine: clarifying question or "details saved" reply
     admin_alert_reason: str    # gatekeeper's short reason shown to admins on a handoff
     messages: Annotated[list, add_messages]
     query: str
@@ -454,7 +455,8 @@ def focused_conversation(state, product, shop_id, customer_id):
         return reply(answer)
     text = normalize_query(state["query"]).text
     asked_colours = [c for c in COLOUR_WORDS if re.search(rf"\b{c}\b", text)]
-    if state.get("previous_sources") and (asked_colours or re.search(r"\bcolou?rs?\b|\bflavou?rs?\b|রঙ|ফ্লেভার", text)):
+    asks_more = re.search(r"\b(?:price|cost|stock|sizes?|how much)\b|দাম|স্টক|সাইজ", text)
+    if state.get("previous_sources") and not asks_more and (asked_colours or re.search(r"\bcolou?rs?\b|\bflavou?rs?\b|রঙ|ফ্লেভার", text)):
         colors = ", ".join(map(str, data.get("colors") or []))
         if colors:
             label = "ভ্যারিয়েন্ট" if str(data.get("category", "")).casefold() in ("health", "grocery") else "রঙ"
@@ -488,6 +490,15 @@ def focused_conversation(state, product, shop_id, customer_id):
                                ("দাম নিশ্চিত করা প্রয়োজন।" if bangla else "Price needs merchant confirmation."))
             return reply(f"**{name}** — " + " ".join(details))
     return None
+
+
+def product_source(shop_id, product_id):
+    """A fresh catalogue source for one live product, or None."""
+    from backend.catalog_state import active_product
+    from backend.retrieval import product_dict
+    with transaction() as db:
+        row = db.query(Product).filter_by(product_id=product_id, shop_id=shop_id).filter(active_product()).first()
+        return catalog_product_source(product_dict(row)) if row else None
 
 
 def catalog_product_source(row):
@@ -725,6 +736,9 @@ def retrieve_node(state, config: RunnableConfig):
     shop_id = config["configurable"]["shop_id"]
     query = state["query"]
     vision_usage = None
+    if state.get("context_reply"):
+        return {"sources": [], "answer": state["context_reply"], "model_tier": "rules", "show_images": False,
+                "trace": add_trace(state, "context_resolver", "Answered from session state; no RAG lookup")}
     if state.get("gate_reply"):
         gate = state.get("gate") or {}
         return {"sources": [], "answer": state["gate_reply"], "model_tier": "rules" if gate.get("source") == "rules" else "small",
@@ -1359,6 +1373,29 @@ def run_agent(customer_id, shop_id, query, history, previous_sources=None, image
         previous_focus = identities[0] if len(identities) == 1 and not alternative_request(query) else None
     if unknown_sku:
         previous_focus = None
+    # Context engine: resolve "1st ta", "black color ta", "etar dam koto?" against the
+    # customer's saved session state (active product, numbered list, choices, details).
+    session = conversation_context.get("session")
+    resolution, context_reply = None, ""
+    if session is not None and not image and not social:
+        from backend import context_engine
+        recent_rows = [{"role": "user" if row.sender == "user" else "ai", "text": (row.message_text or "")[:300]}
+                       for row in recent[-6:]]
+        resolution = context_engine.resolve(
+            query, session, shop_id, recent_rows, named=identities,
+            model_factory=lambda schema: chat_model(schema=schema, tier="small"))
+        code, how = resolution["product_code"], resolution["reference"]
+        if code and not identities and not browsing and (how in ("ordinal", "attribute") or (how == "pronoun" and not previous_focus)):
+            previous_focus = code
+            if how != "pronoun" or code not in {s["data"]["product_id"] for s in product_choices(previous_sources)}:
+                source = product_source(shop_id, code)
+                previous_sources = [source] if source else previous_sources
+        if resolution["needs_clarification"] and how in ("ordinal_missing", "ambiguous") and not previous_focus:
+            context_reply = resolution["clarification_question"]
+        details = context_engine.only_customer_details(query)
+        if details and not identities and not browsing:
+            context_reply = context_engine.info_reply(details, resolution["updated_session_state"],
+                                                      normalize_query(query).locale.startswith("bn"))
     quantity = requested_quantity(query)
     last_ai = next((row.message_text for row in reversed(history or []) if row.sender == "ai"), "")
     awaiting_quantity = incoming_action.get("kind") == "quantity" or bool(re.search(r"how many would you like|কতটি নিতে চান", last_ai, re.I))
@@ -1374,6 +1411,8 @@ def run_agent(customer_id, shop_id, query, history, previous_sources=None, image
         # Invalid numbers still answer the pending field, not a new product search.
         previous_focus = incoming_action["product_id"]
     retrieval_query = rewrite_product_query(query, previous_focus, previous_sources, recent)
+    if resolution and resolution["product_code"] == previous_focus and previous_focus and retrieval_query == query:
+        retrieval_query = resolution["rewritten_query"]
     intent = ("purchase" if purchase_request(query) or continuing_purchase or continuing_name or pending_quantity else
               "currency" if currency_question(query) or pending_rate else "purpose" if purpose_question(query) else "")
     explicit_product_query = bool(identities or unknown_sku or
@@ -1430,11 +1469,13 @@ def run_agent(customer_id, shop_id, query, history, previous_sources=None, image
             result = graph.invoke(None if existing.values else {"messages": [*messages, HumanMessage(content=query)], "query": query, "image": bool(image),
                 "previous_sources": previous_sources or [], "sources": [], "tool_facts": [], "drafts": [],
                 "trace": [{"node": "context", "detail": f"Current turn prioritized; {len(recent)} recent messages; older history summarized"}]
-                         + ([{"node": "query_rewrite", "detail": f"Rewrote follow-up for {previous_focus} before RAG"}] if retrieval_query != query else []),
+                         + ([{"node": "query_rewrite", "detail": f"Rewrote follow-up for {previous_focus} before RAG"}] if retrieval_query != query else [])
+                         + ([{"node": "context_resolver", "detail": f"{resolution['reference'] or 'none'} -> {resolution['product_code'] or '-'} | {resolution['rewritten_query'][:120]} | {resolution['search_target']}"}] if resolution else []),
                 "rounds": 0, "degraded": False, "usage": empty_usage(), "handoff_consent": affirmative and prior_offer,
                 "intent": intent, "incoming_action": incoming_action, "pending_action": {},
                 "context_reset": unknown_sku, "explicit_product_query": explicit_product_query,
                 "shop_id": shop_id, "focus_product_id": previous_focus, "retrieval_query": retrieval_query,
+                "context_reply": context_reply,
                 "locale": locale, "sentiment": feeling, "visual_context": visual_context,
                 "channel": conversation_context.get("channel", "web"),
                 "input_mode": conversation_context.get("input_mode", "text"),
@@ -1469,7 +1510,7 @@ def run_agent(customer_id, shop_id, query, history, previous_sources=None, image
                 translation_model = None
             answer = localize_answer(answer, locale, translation_model, usage_sink=localize_usage)
     final_usage = merge_usage(result.get("usage", {}), localize_usage) if localize_usage else result.get("usage", {})
-    return {"answer": answer, "sources": sources, "drafts": result.get("drafts", []),
+    response = {"answer": answer, "sources": sources, "drafts": result.get("drafts", []),
             "trace": result.get("trace", []), "degraded": result.get("degraded", False), "usage": reconcile_usage(final_usage),
             "latency_ms": round((time.monotonic() - started) * 1000), "route": result["route"],
             "handoff": result.get("handoff"), "offer_handoff": result.get("offer_handoff", False),
@@ -1482,6 +1523,11 @@ def run_agent(customer_id, shop_id, query, history, previous_sources=None, image
             "sentiment": {k: feeling.get(k) for k in ("label", "score", "urgency", "escalate")},
             "visual_attributes": result.get("visual"),
              "graph_version": "prd-2.3-core-1", "prompt_version": PROMPT_VERSION, "correlation_id": request_id or thread_id}
+    if resolution is not None or session is not None:
+        from backend import context_engine
+        base = resolution["updated_session_state"] if resolution else session
+        response["session_state"] = context_engine.observe(base, response)
+    return response
 
 
 def resume_handoff(thread_id, note):

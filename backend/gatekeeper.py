@@ -168,7 +168,9 @@ def rules(message, recent=(), has_image=False, locale="en", shop_name="our shop"
                         "Great 😊 Just let me know if you need anything else.")
     from backend.catalog import is_catalog_browse_question, is_catalog_count_question
     from backend.retrieval import tokens
-    if (answering or is_catalog_browse_question(text) or is_catalog_count_question(text)
+    refers_back = re.search(r"\b(?:1st|2nd|3rd|4th|5th|last|prothom\w*|ditiy\w*|eta|etar|eita|oita|ota|"
+                            r"this one|that one)\b|এটা|এটার|ওটা|প্রথম|দ্বিতীয়", text, re.I)
+    if (answering or refers_back or is_catalog_browse_question(text) or is_catalog_count_question(text)
             or SHOP_WORDS.search(text) or SHOP_WORDS.search(normalize_query(text).text)
             or purchase_request(text) or referential_question(text)):
         return decision(PRODUCT)

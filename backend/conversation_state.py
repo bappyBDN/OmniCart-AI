@@ -66,6 +66,12 @@ def remember_turn(db, customer_id, shop_id, response, channel=None):
     state = get_state(db, customer_id, shop_id, channel)
     if response.get("focus_product_id"):
         state.active_product_id = response["focus_product_id"]
+    from backend import context_engine
+    session = response.get("session_state")
+    if session is None and (response.get("focus_product_id") or response.get("order")):
+        session = context_engine.observe(context_engine.load(db, customer_id), response)  # order-form turns
+    if session is not None:
+        context_engine.save(db, customer_id, shop_id, session)
     if response.get("visual_attributes"):
         state.visual_context = {**response["visual_attributes"],
                                 "matched_product_ids": [s["data"]["product_id"] for s in response.get("sources", [])

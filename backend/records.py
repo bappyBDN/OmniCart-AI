@@ -253,6 +253,16 @@ class MessengerEvent(Base):
 
 # --- Copilot state (additive tables: create_all adds them to existing databases) ---
 
+class SessionContext(Base):
+    """One row per customer: the structured session state used to resolve references
+    ("etar dam koto?", "1st ta", "black color ta") — see backend.context_engine."""
+    __tablename__ = "session_contexts"
+    customer_id = Column(Integer, ForeignKey("customers.customer_id"), primary_key=True)
+    shop_id = Column(String, ForeignKey("shops.shop_id"), nullable=False, index=True)
+    state = Column(JSON, nullable=False, default=dict)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class ConversationState(Base):
     """One row per customer (web session or Messenger PSID).
 

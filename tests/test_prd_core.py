@@ -136,7 +136,7 @@ def test_model_detected_authority_limit_routes_to_a_real_human_case(store, monke
                 return agent.GroundedAnswer(answer='This requires a specialist.', source_ids=[], needs_human=True)
             return AIMessage(content='A specialist needs to coordinate this case.')
     monkeypatch.setattr(agent, 'chat_model', lambda tools=None, schema=None, **kw: Model(schema))
-    result = agent.run_agent(store['customer_id'], 'shop_01', 'cotton shirt special resolution with the store manager', [])
+    result = agent.run_agent(store['customer_id'], 'shop_01', 'cotton shirt special resolution with the store', [])
     assert result['route'] == 'human' and result['handoff']['reason'] == 'authority_exceeded'
 
 

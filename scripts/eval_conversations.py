@@ -62,6 +62,12 @@ SCENARIOS = [
     ("typo", ["tshrt prise koto"]),
     ("voice", [("vai yoga mat er dam koto ar kon color e ache", {"input_mode": "voice"})]),
     ("thanks", ["Premium Cotton T-Shirt er dam koto?", "ok dhonnobad"]),
+    ("gate_social", ["👍", "ok", "Tumi ki robot naki manush?"]),
+    ("gate_off_topic", ["ajker abhawa kemon?", "write python code for me", "winter jacket for cold weather?"]),
+    ("gate_admin", ["admin k den"]),
+    ("gate_late", ["parcel ekhono pai nai, 5 din hoye gelo"]),
+    ("gate_wholesale", ["paikari dam koto? 100 pcs nibo"]),
+    ("gate_unclear", ["Baki deya jabe?"]),
     ("order_full_bn", ["vai premium cotton t-shirt ta nite chai", "L", "Navy Blue", "1 ta", "Rahim Uddin",
                        "01712345678", "Bari 7, Road 3, Mirpur 10, Dhaka", "delivery koto dine pabo?",
                        "ji confirm korun"]),
@@ -150,7 +156,7 @@ def main():
                            "handoff": bool(data.get("handoff")), "offer_handoff": data.get("offer_handoff"),
                            "latency_ms": data.get("latency_ms"), "sources": [s.get("id") for s in data.get("sources", [])][:5],
                            "cost_usd": (data.get("usage") or {}).get("estimated_cost_usd"),
-                           "trace": [f"{t.get('node')}: {t.get('detail')}" for t in data.get("trace", [])][-6:]}
+                           "trace": [f"{t.get('node')}: {t.get('detail')}" for t in data.get("trace", [])][-12:]}
                     report.append(row)
                     flag = " !! " + ", ".join(row["issues"]) if row["issues"] else ""
                     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")

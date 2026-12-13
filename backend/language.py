@@ -65,7 +65,7 @@ STRONG_MARKERS = {
     "shathe", "sathe", "vai", "bhai", "apu", "dhakar", "porte", "mapbo", "banano", "baki",
     "shamne", "khule", "hole", "thakle", "bastobe", "temoni", "thik", "acha", "accha", "koydin",
     "takar", "pp", "na", "ki", "kora", "khaichen", "achen", "ajke", "ajker", "khela", "khelay", "jitbe",
-    "koreche", "korben", "jante", "chacchi", "dorkar", "ekhon", "kalke", "porshu",
+    "koreche", "korben", "jante", "den", "dao", "bolbo", "bolben", "chacchi", "dorkar", "ekhon", "kalke", "porshu",
 }
 
 

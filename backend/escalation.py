@@ -32,9 +32,10 @@ TRIGGER_LABELS = {
     "runtime_failure": "Runtime failure",
     "operator_takeover": "Operator took over",
     "missing_information": "Asked for info not in catalogue / knowledge base",
+    "delivery_issue": "Order not received / late delivery",
 }
 CATEGORY_BY_TRIGGER = {
-    "complex_request": "sales", "after_sales_request": "after_sales",
+    "complex_request": "sales", "after_sales_request": "after_sales", "delivery_issue": "after_sales",
     "authority_exceeded": "billing", "customer_distress": "complaint", "negative_sentiment": "complaint",
 }
 URGENT_TRIGGERS = {"customer_distress", "authority_exceeded", "negative_sentiment"}

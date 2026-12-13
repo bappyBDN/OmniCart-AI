@@ -121,6 +121,9 @@ SPECIALISTS = {
 
 
 class AgentState(TypedDict, total=False):
+    gate: dict                 # gatekeeper decision (backend.gatekeeper)
+    gate_reply: str            # direct reply for greetings / off-topic messages
+    admin_alert_reason: str    # gatekeeper's short reason shown to admins on a handoff
     messages: Annotated[list, add_messages]
     query: str
     image: bool
@@ -654,9 +657,47 @@ def complex_order_request(query):
     return bool(quantities) and max(quantities) >= BULK_ORDER_THRESHOLD
 
 
-def route_node(state):
+_catalogue_terms: dict[str, tuple[float, frozenset]] = {}
+
+
+def catalogue_terms(shop_id):
+    """Words from this shop's product names and categories (cached 5 minutes)."""
+    cached = _catalogue_terms.get(shop_id)
+    if cached and time.monotonic() - cached[0] < 300:
+        return cached[1]
+    from backend.catalog_state import active_product
+    terms = set()
+    try:
+        with transaction() as db:
+            for name, category in db.query(Product.name, Product.category).filter_by(shop_id=shop_id).filter(active_product()):
+                terms.update(word for word in tokens(f"{name} {category or ''}") if len(word) > 2)
+    except Exception:
+        log.warning("Could not read catalogue words for the gatekeeper")
+    result = frozenset(terms)
+    _catalogue_terms[shop_id] = (time.monotonic(), result)
+    return result
+
+
+def gate_for(state, config=None):
+    """Run the gatekeeper on this turn (rules first; the model only for unclear messages)."""
+    from backend import gatekeeper
+    shop_id = ((config or {}).get("configurable") or {}).get("shop_id")
+    recent = [{"role": "user" if isinstance(m, HumanMessage) else "ai", "text": m.content[:400]}
+              for m in (state.get("messages") or [])[:-1][-6:]
+              if isinstance(m, (HumanMessage, AIMessage)) and isinstance(m.content, str) and m.content]
+    return gatekeeper.classify(
+        state["query"], recent, bool(state.get("image")), state.get("locale") or normalize_query(state["query"]).locale,
+        shop_display_name(shop_id) if shop_id else "our shop",
+        model_factory=lambda schema: chat_model(schema=schema, tier="small"),
+        catalogue_terms=catalogue_terms(shop_id) if shop_id else frozenset())
+
+
+def route_node(state, config: RunnableConfig = None):
     text = expand(state["query"])
-    trigger = "customer_request" if state.get("handoff_consent") else handoff_trigger(state["query"])
+    gate = None if state.get("handoff_consent") or state.get("image") else gate_for(state, config)
+    gate_handoff = bool(gate and gate["intent"] == "HUMAN_HANDOFF")
+    trigger = ("customer_request" if state.get("handoff_consent") else gate["trigger"] if gate_handoff
+               else handoff_trigger(state["query"]))
     feeling = state.get("sentiment") or {}
     if not trigger and feeling.get("escalate"):
         trigger = "customer_distress" if feeling.get("label") == mood.FRUSTRATED else "negative_sentiment"
@@ -669,9 +710,13 @@ def route_node(state):
         "orders": "order_agent", "shopping": "shopping_agent",
     }[route]
     tier = "large" if state.get("intent") == "purpose" or re.search(r"compare|difference|complex|তুলনা|পার্থক্য", text) else "small"
-    return {"route": route, "sub_agent": sub_agent, "handoff_reason": trigger or "",
+    gate_reply = gate["direct_reply"] if gate and not trigger and gate["intent"] in ("GREETING_SMALLTALK", "OUT_OF_SCOPE") else ""
+    trace = add_trace(state, "gatekeeper", f"{gate['intent']} ({gate['source']})"
+                      + (f": {gate['admin_alert_reason']}" if gate_handoff else "")) if gate else state.get("trace", [])
+    return {"route": route, "sub_agent": sub_agent, "handoff_reason": trigger or "", "gate": gate or {},
+            "gate_reply": gate_reply or "", "admin_alert_reason": (gate or {}).get("admin_alert_reason") or "",
              "locale": state.get("locale") or normalize_query(state["query"]).locale, "model_tier": tier,
-            "trace": add_trace(state, "supervisor", f"{sub_agent} selected ({route}, {tier} tier)")}
+            "trace": add_trace({"trace": trace}, "supervisor", f"{sub_agent} selected ({route}, {tier} tier)")}
 
 
 def retrieve_node(state, config: RunnableConfig):
@@ -680,6 +725,11 @@ def retrieve_node(state, config: RunnableConfig):
     shop_id = config["configurable"]["shop_id"]
     query = state["query"]
     vision_usage = None
+    if state.get("gate_reply"):
+        gate = state.get("gate") or {}
+        return {"sources": [], "answer": state["gate_reply"], "model_tier": "rules" if gate.get("source") == "rules" else "small",
+                "show_images": False, "intent": gate.get("intent", ""),
+                "trace": add_trace(state, "conversation", f"Gatekeeper reply ({gate.get('intent')}); no RAG lookup")}
     social = smalltalk_reply(query, state.get("locale", "en")) if not state.get("image") else None
     if social:
         return {"sources": [], "answer": social, "model_tier": "rules", "show_images": False,
@@ -1241,6 +1291,8 @@ def handoff_node(state, config: RunnableConfig):
         trigger=reason, query=state["query"], sentiment={k: feeling.get(k) for k in ("label", "score", "urgency") if k in feeling},
         products=products, visual=state.get("visual") or state.get("visual_context"), channel=state.get("channel", "web"),
         user_messages=[m.content for m in state.get("messages", [])[:-1] if isinstance(m, HumanMessage) and isinstance(m.content, str)])
+    if state.get("admin_alert_reason"):
+        triage["trigger_label"] = state["admin_alert_reason"]
     urgent = reason in escalation.URGENT_TRIGGERS or feeling.get("urgency") == "high"
     case = open_case(context["customer_id"], context["shop_id"], state["query"], reason=reason,
         priority="urgent" if urgent else "normal", category=escalation.CATEGORY_BY_TRIGGER.get(reason, "support"),

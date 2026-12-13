@@ -49,13 +49,15 @@ class EmbeddingClient:
                  timeout: float = 3.0, max_retries: int = 2, failure_threshold: int = 3,
                  cooldown: float = 30.0, max_batch: int = 64,
                  max_image_bytes: int = 8_000_000, transport: httpx.BaseTransport | None = None,
-                 provider: str = "http", hf_token: str = ""):
+                 provider: str = "http", hf_token: str = "", query_timeout: float | None = None):
         self.base_url = (base_url or "").rstrip("/")
         self.api_key = api_key or ""
         self.enabled = enabled
         self.provider = provider
         self.hf_token = hf_token
         self.timeout = max(0.1, float(timeout))
+        # Interactive queries get a shorter budget than indexing batches.
+        self.query_timeout = max(0.1, float(query_timeout)) if query_timeout else self.timeout
         self.max_retries = max(0, int(max_retries))
         self.failure_threshold = max(1, int(failure_threshold))
         self.cooldown = max(1.0, float(cooldown))
@@ -110,7 +112,8 @@ class EmbeddingClient:
             self._open_until = 0.0
             self._last_error = ""
 
-    def _request(self, path: str, *, json_body=None, content=None, content_type=None):
+    def _request(self, path: str, *, json_body=None, content=None, content_type=None,
+                 timeout: float | None = None):
         if not self.enabled:
             return self._fallback("disabled")
         if not self.base_url or not self.api_key:
@@ -119,12 +122,13 @@ class EmbeddingClient:
             if time.monotonic() < self._open_until:
                 return self._fallback("circuit_open")
 
+        budget = max(0.1, float(timeout)) if timeout else self.timeout
         if self.provider == "gradio":
-            return self._gradio_request(path, json_body, content)
+            return self._gradio_request(path, json_body, content, budget)
         if self.provider != "http":
             return self._fallback("invalid_provider")
 
-        deadline = time.monotonic() + self.timeout
+        deadline = time.monotonic() + budget
         last = "unknown"
         headers = {"Content-Type": content_type} if content_type else None
         for attempt in range(self.max_retries + 1):
@@ -165,7 +169,7 @@ class EmbeddingClient:
         self._record_failure(last)
         return self._fallback(last)
 
-    def _gradio_request(self, path, json_body, content):
+    def _gradio_request(self, path, json_body, content, budget=None):
         """Gradio's named call API; never resubmit quota-consuming jobs."""
         name = {"/health": "health", "/embed/text": "embed_text",
                 "/embed/image": "embed_image"}[path]
@@ -173,11 +177,12 @@ class EmbeddingClient:
                 [json_body["texts"], json_body["kind"]] if name == "embed_text" else
                 [base64.b64encode(content).decode("ascii")])
         headers = {"Authorization": f"Bearer {self.hf_token}"} if self.hf_token else {}
-        deadline = time.monotonic() + self.timeout
+        budget = budget or self.timeout
+        deadline = time.monotonic() + budget
         try:
             response = self._client.post(f"/gradio_api/call/{name}",
                                          json={"data": data}, headers=headers,
-                                         timeout=self.timeout)
+                                         timeout=budget)
             response.raise_for_status()
             event_id = response.json()["event_id"]
             if not isinstance(event_id, str) or not event_id.isalnum():
@@ -215,8 +220,8 @@ class EmbeddingClient:
         self._record_failure(reason)
         return self._fallback(reason)
 
-    def health(self):
-        payload = self._request("/health")
+    def health(self, timeout: float | None = None):
+        payload = self._request("/health", timeout=timeout)
         if isinstance(payload, EmbeddingFallback):
             return payload
         if payload.get("status") != "ready":
@@ -231,7 +236,8 @@ class EmbeddingClient:
             return self._fallback("invalid_kind")
         if any(not isinstance(text, str) or not text.strip() for text in texts):
             return self._fallback("blank_text")
-        payload = self._request("/embed/text", json_body={"texts": texts, "kind": kind})
+        payload = self._request("/embed/text", json_body={"texts": texts, "kind": kind},
+                                timeout=self.query_timeout if kind == "query" else None)
         if isinstance(payload, EmbeddingFallback):
             return payload
         vectors = payload.get("vectors")
@@ -291,4 +297,5 @@ def get_embedding_client() -> EmbeddingClient:
         timeout=settings.embedding_service_timeout,
         provider=settings.embedding_service_provider,
         hf_token=settings.embedding_hf_token,
+        query_timeout=settings.embedding_query_timeout or None,
     )

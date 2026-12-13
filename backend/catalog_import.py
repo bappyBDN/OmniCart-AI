@@ -29,8 +29,20 @@ def load_inputs(root=ROOT):
     return catalog, export, policies, translations, faqs
 
 
-def import_catalog(db, shop_id, inputs):
+def import_catalog(db, shop_id, inputs, archive_missing=True):
+    """Legacy one-shot import (image catalogue + translated policies).
+
+    archive_missing=True keeps the original behaviour: products that are not in
+    the image catalogue are archived. The bulk Data import passes False so the
+    image catalogue is added alongside products.json instead of replacing it.
+    """
     catalog, export, policies, translations, faqs = inputs
+    result = import_image_products(db, shop_id, catalog, export, archive_missing)
+    result.update(import_policies(db, shop_id, policies, translations, faqs))
+    return result
+
+
+def import_image_products(db, shop_id, catalog, export, archive_missing=False):
     if not db.get(Shop, shop_id):
         raise ValueError("Target shop does not exist")
     if catalog.get("shop_id") not in (None, shop_id):
@@ -43,7 +55,7 @@ def import_catalog(db, shop_id, inputs):
         docs[doc["metadata"]["product_id"]].append({"id": doc["id"], "text": doc["page_content"]})
     ids = {p["product_id"] for p in catalog["products"]}
     # Archive, never delete. Stable IDs and all order FKs survive.
-    for row in db.query(Product).filter_by(shop_id=shop_id).all():
+    for row in (db.query(Product).filter_by(shop_id=shop_id).all() if archive_missing else []):
         if row.product_id not in ids:
             entry = db.get(CatalogEntry, (shop_id, row.product_id))
             if not entry:
@@ -83,6 +95,14 @@ def import_catalog(db, shop_id, inputs):
                 db.add(ProductAlias(product_id=product_id, shop_id=shop_id, alias=alias, locale=locale))
                 existing.add(alias)
     db.flush()
+    return {"active_products": len(ids), "images": catalog["image_count"],
+            "product_rag_sections": len(export["documents"])}
+
+
+def import_policies(db, shop_id, policies, translations=None, faqs=None):
+    """Upsert canonical policies by stable source ID, with optional bn/Banglish
+    translations and derived FAQs folded into the searchable text."""
+    translations, faqs = translations or {}, faqs or []
     for source in policies:
         mapping = db.get(PolicySource, (shop_id, source["id"]))
         row = db.get(Policy, mapping.policy_id) if mapping else None
@@ -97,13 +117,14 @@ def import_catalog(db, shop_id, inputs):
         if not mapping:
             mapping = PolicySource(shop_id=shop_id, source_id=source["id"], policy_id=row.policy_id)
             db.add(mapping)
-        value = {"en": source["content"], **translations[source["id"]]}
+        localized = translations.get(source["id"]) or {}
+        value = {"en": source["content"], **localized}
         for faq in faqs:
             if faq["source_id"] == source["id"]:
                 for locale in ("en", "bn", "banglish"):
-                    value[locale] += "\nFAQ: " + faq[locale] + "\n" + (source["content"] if locale == "en" else translations[source["id"]][locale])
+                    if locale in value and faq.get(locale):
+                        value[locale] += "\nFAQ: " + faq[locale] + "\n" + (source["content"] if locale == "en" else localized[locale])
         mapping.translations = value
         mapping.source_hash = hashlib.sha256(source["content"].encode()).hexdigest()
     db.flush()
-    return {"active_products": len(ids), "images": catalog["image_count"], "product_rag_sections": len(export["documents"]),
-            "canonical_policies": len(policies), "derived_faqs": len(faqs)}
+    return {"canonical_policies": len(policies), "derived_faqs": len(faqs)}

@@ -304,3 +304,18 @@ class OrderDetail(Base):
     phone = Column(String, nullable=False, index=True)
     delivery_address = Column(Text, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class EmbeddingVector(Base):
+    """Persistent dense vectors keyed by (model identity, text hash).
+
+    A restart, redeploy or second worker reuses stored vectors, so the remote
+    embedding Space is only called for new or changed chunks. Stored as packed
+    little-endian float32 for portability across SQLite and PostgreSQL.
+    """
+    __tablename__ = "rag_embedding_vectors"
+    model = Column(String(240), primary_key=True)
+    text_hash = Column(String(64), primary_key=True)
+    dimension = Column(Integer, nullable=False)
+    vector = Column(LargeBinary, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

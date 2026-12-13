@@ -12,7 +12,7 @@ from sqlalchemy import engine_from_config, pool
 
 import backend.records  # noqa: F401: register the additive application tables
 from backend.config import settings
-from backend.database import normalize_url
+from backend.database import apply_search_path, normalize_url
 from models import Base
 
 config = context.config
@@ -54,6 +54,7 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
         hide_parameters=True,
     )
+    apply_search_path(connectable, settings.database_schema)
     with connectable.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
         with context.begin_transaction():

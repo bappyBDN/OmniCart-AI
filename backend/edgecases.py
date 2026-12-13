@@ -16,8 +16,19 @@ LOCALES = ("en", "bn", "banglish")
 
 
 def load_edgecases(root=ROOT):
-    entries = json.loads((root / "Data" / "edgecase.json").read_text(encoding="utf-8"))
+    return validate_edgecases(json.loads((root / "Data" / "edgecase.json").read_text(encoding="utf-8")))
+
+
+def validate_edgecases(entries):
+    if not isinstance(entries, list):
+        raise ValueError("Edge cases must be a JSON list")
+    seen = set()
     for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError("Every edge case must be an object")
+        if entry.get("id") in seen:
+            raise ValueError(f"Duplicate edge case id {entry.get('id')}")
+        seen.add(entry.get("id"))
         if not entry.get("id") or not entry.get("category") or not entry.get("intent"):
             raise ValueError("Edge case missing id/category/intent")
         for locale in LOCALES:

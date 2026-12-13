@@ -172,7 +172,9 @@ def test_llm_receives_eight_recent_turns_and_original_followup(store, monkeypatc
     assert captured[0][1].content == 'recent-4'
     assert captured[0][-2].content == 'recent-19'
     assert captured[0][-1].content == 'Premium Cotton T-Shirt details'
-    assert "friendly sales assistant" in captured[0][0].content
+    assert "customer support & sales" in captured[0][0].content
+    # [Shop Name] is filled from the shops table, never left as a placeholder.
+    assert "Test shop" in captured[0][0].content and "{SHOP_NAME}" not in captured[0][0].content
 
 
 def test_web_remembers_recommendation_across_greeting_and_fetches_fresh_stock(client, headers, monkeypatch):

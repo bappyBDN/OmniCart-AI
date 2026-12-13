@@ -13,6 +13,7 @@
 !Data/product_image_rag.json
 !Data/policy_translations.json
 !Data/policy_faqs.json
+!Data/edgecase.json
 !product Image/
 !product Image/**
 !scripts/

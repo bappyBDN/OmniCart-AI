@@ -27,6 +27,32 @@ services:
         value: "false"
       - key: SHOP_ID
         value: shop_01
+      # Empty database on first start: import the bundled Data folder once.
+      - key: DATA_AUTO_IMPORT
+        value: "true"
+      - key: ADMIN_BOOTSTRAP_EMAIL
+        sync: false
+      - key: ADMIN_BOOTSTRAP_PASSWORD
+        sync: false
+      # Hugging Face ZeroGPU Space bappy2001/omnicart-embeddings (BGE-M3 1024 / SigLIP 768).
+      - key: EMBEDDING_SERVICE_ENABLED
+        value: "true"
+      - key: EMBEDDING_SERVICE_PROVIDER
+        value: gradio
+      - key: EMBEDDING_SERVICE_URL
+        value: https://bappy2001-omnicart-embeddings.hf.space
+      - key: EMBEDDING_SERVICE_TIMEOUT
+        value: "30"
+      - key: EMBEDDING_QUERY_TIMEOUT
+        value: "8"
+      - key: EMBEDDING_TEXT_DIM
+        value: "1024"
+      - key: EMBEDDING_IMAGE_DIM
+        value: "768"
+      - key: EMBEDDING_SERVICE_API_KEY
+        sync: false
+      - key: EMBEDDING_HF_TOKEN
+        sync: false
       - key: GROQ_API_KEY
         sync: false
       - key: DEEPSEEK_CHAT_API_KEY

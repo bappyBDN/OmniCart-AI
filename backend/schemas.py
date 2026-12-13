@@ -39,6 +39,8 @@ class ChatInput(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     request_id: UUID
     image: str | None = Field(default=None, max_length=4_200_000)
+    # "voice" when the message came from a transcribed voice note (shorter, TTS-friendly replies).
+    input_mode: Literal["text", "voice"] = "text"
 
 
 class VoiceInput(BaseModel):

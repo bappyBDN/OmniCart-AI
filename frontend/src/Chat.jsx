@@ -21,6 +21,7 @@ export default function Chat({ request, health, profile, setProfile, notify, onC
   const [retry, setRetry] = useState(null)
   const [recording, setRecording] = useState(false)
   const [transcribing, setTranscribing] = useState(false)
+  const [fromVoice, setFromVoice] = useState(false)
   const [recordSeconds, setRecordSeconds] = useState(0)
   const fileRef = useRef(null)
   const endRef = useRef(null)
@@ -65,10 +66,10 @@ export default function Chat({ request, health, profile, setProfile, notify, onC
 
   async function send(value = text, retryPayload = null) {
     if (busy || (!value.trim() && !image)) return
-    const payload = retryPayload || { message: value.trim() || 'Find a product like this image.', image: image?.data || null, request_id: crypto.randomUUID() }
+    const payload = retryPayload || { message: value.trim() || 'Find a product like this image.', image: image?.data || null, request_id: crypto.randomUUID(), input_mode: fromVoice ? 'voice' : 'text' }
     setBusy(true); setRetry(null)
     setMessages(previous => [...previous.filter(m => !m.optimistic), { id: `temp-${payload.request_id}`, sender: 'user', content: payload.message, optimistic: true }])
-    setText(''); setImage(null)
+    setText(''); setImage(null); setFromVoice(false)
     try {
       const response = await request('/chat', { method: 'POST', body: payload })
       setLastResult(response)
@@ -118,6 +119,7 @@ export default function Chat({ request, health, profile, setProfile, notify, onC
           try {
             const result = await request('/voice/transcribe', { method: 'POST', body: { audio: reader.result } })
             setText(previous => previous ? `${previous} ${result.text}` : result.text)
+            setFromVoice(true)
             notify('Voice note transcribed. Review it, then send.')
             textRef.current?.focus()
           } catch (error) { notify(error.message, true) }

@@ -2,10 +2,11 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   Activity, ArrowRight, BarChart3, BookOpen, Check, ChevronRight, CircleDollarSign,
   Clock3, LayoutDashboard, LogOut, MessageSquare, Package, Plus, RefreshCw, Save,
-  Search, ShieldCheck, ShoppingBag, TrendingUp, Users, X,
+  Search, ShieldCheck, ShoppingBag, TrendingUp, UploadCloud, Users, X,
 } from 'lucide-react'
 import { api, currency } from './api'
 import { AuditTrail, KnowledgeStudio, SupportDesk } from './OperationsWorkspace'
+import { DataUpload } from './DataUpload'
 
 const formatCost = value => {
   const amount = Number(value || 0)
@@ -19,6 +20,7 @@ const navigation = [
   ['customers', Users, 'Customers'],
   ['support', MessageSquare, 'Support desk'],
   ['knowledge', BookOpen, 'Knowledge studio'],
+  ['data', UploadCloud, 'Data upload'],
   ['policies', ShieldCheck, 'Policies'],
   ['audit', Activity, 'Audit trail'],
 ]
@@ -125,6 +127,7 @@ export default function Admin({ notify }) {
         {tab === 'customers' && <Customers data={data} selected={selected} setSelected={setSelected} messages={messages} setMessages={setMessages} reply={reply} setReply={setReply} customer={customer} loading={loading} action={action} search={search} setSearch={setSearch} />}
         {tab === 'support' && <SupportDesk request={request} notify={notify} cases={data.cases} refresh={refresh} />}
         {tab === 'knowledge' && <KnowledgeStudio request={request} notify={notify} />}
+        {tab === 'data' && <DataUpload request={request} notify={notify} />}
         {tab === 'policies' && <Policies data={data} notify={notify} loading={loading} action={action} editing={editing} setEditing={setEditing} />}
         {tab === 'audit' && <AuditTrail request={request} notify={notify} />}
         {tab === 'settings' && <Settings health={health} usage={data.ai_usage} loading={loading} action={action} />}

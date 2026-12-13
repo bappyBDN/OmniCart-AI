@@ -34,6 +34,7 @@ from backend.voice import transcribe_audio
 from backend import sentiment as mood
 from backend.conversation_state import record_sentiment, remember_turn, snapshot as conversation_snapshot
 from backend.prd_api import router as prd_router
+from backend.data_api import router as data_router
 from backend.messenger import router as messenger_router
 from backend.language import is_bangla
 from backend.support import audit, graph_threads, list_cases, open_case, resume_customer
@@ -86,7 +87,11 @@ def validate_image(value):
 @asynccontextmanager
 async def lifespan(app):
     initialize()
-    # Never seed/overwrite a shop or inventory implicitly.
+    # Only fills what is missing (shop row, first admin, and the bundled Data
+    # folder when DATA_AUTO_IMPORT=true and the catalogue is empty). Never
+    # overwrites existing inventory, customers or orders.
+    from backend.data_import import bootstrap_on_startup
+    bootstrap_on_startup()
     retriever.warm(settings.shop_id)
     threading.Thread(target=llm.warm_models, daemon=True).start()
     yield
@@ -96,6 +101,7 @@ app = FastAPI(title="OmniCart Agentic RAG API", version="2.0.0", lifespan=lifesp
 app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins),
                    allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"], allow_headers=["Authorization", "Content-Type"])
 app.include_router(prd_router)
+app.include_router(data_router)
 app.include_router(messenger_router)
 
 
@@ -212,7 +218,7 @@ def chat(payload: ChatInput, background: BackgroundTasks, session=Depends(custom
         streak = state["negative_streak"] + 1 if feeling.negative else 0
         conversation_context.update(
             sentiment={**feeling.as_dict(), "escalate": mood.needs_escalation(feeling, streak)},
-            channel=channel, visual_context=state["visual_context"])
+            channel=channel, visual_context=state["visual_context"], input_mode=payload.input_mode)
         if handoff:
             response = {"answer": "", "status": "queued_for_human",
                         "sources": [], "drafts": [], "trace": [{"node": "handoff", "detail": "Routed to human support"}],

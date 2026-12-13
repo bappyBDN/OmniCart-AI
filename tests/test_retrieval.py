@@ -118,3 +118,58 @@ def test_dense_rrf_uses_live_documents_and_relevance_threshold(store, monkeypatc
     # configured dense threshold. Do not assume stored vectors are pre-normalized.
     monkeypatch.setattr(retriever, 'warm', lambda shop: ('current', {'product:SKU_101': [0.39, 0.921]}))
     assert retriever.search('quantum fusion reactor', 'shop_01', 'product') == []
+
+
+def test_dense_index_reuses_cached_vectors_and_retries_after_failure(store, monkeypatch):
+    from backend.config import settings
+    from langchain_core.documents import Document
+
+    class FakeEmbeddings:
+        def __init__(self):
+            self.document_calls, self.fail = [], False
+
+        def embed_documents(self, texts):
+            if self.fail:
+                raise RuntimeError("space asleep")
+            self.document_calls.append(list(texts))
+            return [[1.0, float(len(text))] for text in texts]
+
+        def embed_query(self, text):
+            return [1.0, 0.0]
+
+    def doc(doc_id, text):
+        return Document(page_content=text, metadata={"id": doc_id, "embedding_text": text})
+
+    retriever = HybridRetriever(True)
+    retriever.embedding = FakeEmbeddings()
+    docs = [doc("a", "red shirt"), doc("b", "blue saree")]
+    retriever._warm("shop_01", docs, "fp1")
+    assert retriever.dense_status == "ready"
+    # One product changes: only that document is re-embedded.
+    retriever._warm("shop_01", [docs[0], doc("b", "blue silk saree")], "fp2")
+    assert retriever.embedding.document_calls == [["red shirt", "blue saree"], ["blue silk saree"]]
+
+    # A failed build (sleeping Space) is retried after the cooldown, not disabled forever.
+    retriever.embedding.fail = True
+    retriever._warm("shop_01", [doc("c", "green kurti")], "fp3")
+    assert retriever.failed and retriever.dense_status == "unavailable"
+    monkeypatch.setattr(retriever, "documents", lambda shop_id: [doc("c", "green kurti")])
+    retriever.warm("shop_01")
+    assert not retriever.loading  # still inside the cooldown
+    retriever.failed_at -= settings.embedding_retry_after + 1
+    retriever.embedding.fail = False
+    started = []
+    monkeypatch.setattr("backend.retrieval.threading.Thread",
+                        lambda target, args, daemon: type("T", (), {"start": lambda self: started.append((target, args))})())
+    retriever.warm("shop_01")
+    assert len(started) == 1  # retry scheduled once the cooldown passed
+    target, args = started[0]
+    target(*args)  # run the background build outside warm()'s lock
+    assert retriever.dense_status == "ready" and not retriever.failed
+
+    # Repeated queries hit the vector cache instead of the remote service.
+    calls = []
+    retriever.embedding.embed_query = lambda text: calls.append(text) or [1.0, 0.0]
+    retriever._query_vector("nil shari")
+    retriever._query_vector("nil shari")
+    assert calls == ["nil shari"]

@@ -31,6 +31,7 @@ TRIGGER_LABELS = {
     "validation_failed": "Answer could not be verified",
     "runtime_failure": "Runtime failure",
     "operator_takeover": "Operator took over",
+    "missing_information": "Asked for info not in catalogue / knowledge base",
 }
 CATEGORY_BY_TRIGGER = {
     "complex_request": "sales", "after_sales_request": "after_sales",

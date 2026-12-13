@@ -47,14 +47,16 @@ def test_explicit_human_request_uses_durable_interrupt_without_model(store, monk
     assert not agent.graph.get_state({'configurable': {'thread_id': thread}}).next
 
 
-def test_repeated_low_confidence_still_requires_handoff_consent(store, monkeypatch):
+def test_unknown_policy_fact_escalates_with_missing_info_message(store, monkeypatch):
+    """Zero hallucination: a policy that is not on file is never guessed; a
+    representative is notified, so the customer-facing promise is true."""
     monkeypatch.setattr(agent, 'chat_model', lambda **kw: (_ for _ in ()).throw(AssertionError('No evidence should not call a model')))
     result = agent.run_agent(store['customer_id'], 'shop_01', 'What is your antimatter policy?', [])
-    assert result['offer_handoff'] and not result['handoff']
+    assert result['route'] == 'human' and result['handoff']['case_id']
     assert not result['sources']
-    again = agent.run_agent(store['customer_id'], 'shop_01', 'What is your antimatter policy?', [])
-    assert again['offer_handoff'] and not again['handoff']
-    assert again['route'] != 'human'
+    assert result['answer'].startswith(agent.MISSING_INFO_EN)
+    bangla = agent.run_agent(store['customer_id'], 'shop_01', 'আপনাদের অ্যান্টিম্যাটার পলিসি কী?', [])
+    assert bangla['answer'].startswith(agent.MISSING_INFO_BN)
 
 
 def test_user_can_accept_handoff_offer_in_natural_conversation(store, monkeypatch):

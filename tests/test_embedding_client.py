@@ -172,3 +172,31 @@ def test_gradio_failure_is_fallback_without_job_resubmission(failure):
     assert client.embed_text(["again"]).reason == "circuit_open"
     assert len(posts) == 1
     client.close()
+
+
+def test_query_uses_its_own_short_timeout_budget():
+    seen = []
+
+    def handler(request):
+        seen.append(request.extensions["timeout"]["read"])
+        return httpx.Response(200, json={"vectors": [[1.0, 0.0]], "dimension": 2})
+
+    client = EmbeddingClient("http://embed", "secret", timeout=30, query_timeout=4,
+                             transport=transport(handler))
+    client.embed_text(["blue saree"], kind="query")
+    client.embed_text(["blue saree"], kind="document")
+    assert seen[0] <= 4 and seen[1] > 4
+    client.close()
+
+
+def test_adapter_rejects_vectors_from_a_different_model_dimension():
+    from backend.embedding_adapter import ServiceEmbeddings
+
+    def handler(request):
+        return httpx.Response(200, json={"vectors": [[0.6, 0.8]], "dimension": 2})
+
+    client = EmbeddingClient("http://embed", "secret", transport=transport(handler))
+    with pytest.raises(RuntimeError, match="dimension"):
+        ServiceEmbeddings(client, expected_dim=1024).embed_query("নীল শাড়ি")
+    assert ServiceEmbeddings(client, expected_dim=2).embed_query("নীল শাড়ি") == [0.6, 0.8]
+    client.close()

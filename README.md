@@ -11,6 +11,11 @@ for reference; follow the instructions below for the current application.
 cards and a conversational order form, sentiment analysis and smart escalation with
 admin alerts. See [`docs/copilot.md`](docs/copilot.md).
 
+**Data upload:** Admin → Data upload bulk-imports products, policies, translations,
+FAQs, edge cases, photo catalogues, CSVs and text manuals, then chunks and embeds them
+in one click. A fresh database fills itself on first start. See
+[`docs/data-upload.md`](docs/data-upload.md).
+
 PRD 2.3 implementation progress and remaining release gates are tracked in
 [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md). The separate
 back-office app is **http://localhost:8000/admin**, including the support desk,

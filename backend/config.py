@@ -56,6 +56,16 @@ def database_url_from_env(environ=None):
 class Settings:
     database_url: str = database_url_from_env()
     shop_id: str = os.getenv("SHOP_ID", "shop_01")
+    # Optional PostgreSQL schema that isolates OmniCart tables inside a shared
+    # database (e.g. one that also hosts another app). Empty = default (public).
+    database_schema: str = os.getenv("DATABASE_SCHEMA", "").strip()
+    # First start on an empty catalogue: import the bundled Data/ folder once.
+    data_auto_import: bool = os.getenv("DATA_AUTO_IMPORT", "false").lower() == "true"
+    # Create this admin on start-up only when the shop has no admin yet.
+    admin_bootstrap_email: str = os.getenv("ADMIN_BOOTSTRAP_EMAIL", "").strip()
+    admin_bootstrap_password: str = os.getenv("ADMIN_BOOTSTRAP_PASSWORD", "")
+    # Optional display-name override; empty means "use shops.shop_name from the DB".
+    shop_name: str = os.getenv("SHOP_NAME", "").strip()
     currency: str = os.getenv("SHOP_CURRENCY", "BDT")
     model: str = os.getenv("CHAT_MODEL", "openai/gpt-oss-120b")
     small_model: str = os.getenv("LLM_SMALL_MODEL", "openai/gpt-oss-20b")
@@ -73,10 +83,20 @@ class Settings:
     embedding_service_enabled: bool = os.getenv("EMBEDDING_SERVICE_ENABLED", "false").lower() == "true"
     embedding_service_url: str = os.getenv("EMBEDDING_SERVICE_URL", "")
     embedding_service_api_key: str = os.getenv("EMBEDDING_SERVICE_API_KEY", "")
+    # Indexing (document batches) may wait on a ZeroGPU queue/cold start; a live
+    # chat query must not, so it gets its own short budget before lexical fallback.
     embedding_service_timeout: float = float(os.getenv("EMBEDDING_SERVICE_TIMEOUT", "3"))
+    embedding_query_timeout: float = float(os.getenv("EMBEDDING_QUERY_TIMEOUT", "0") or 0)
     embedding_service_provider: str = os.getenv("EMBEDDING_SERVICE_PROVIDER", "http")
-    embedding_hf_token: str = os.getenv("EMBEDDING_HF_TOKEN", "")
+    # Reuse the account's existing HF token when no dedicated one is set.
+    embedding_hf_token: str = (os.getenv("EMBEDDING_HF_TOKEN") or os.getenv("HF_TOKEN")
+                               or os.getenv("HUGGINGFACEHUB_API_TOKEN") or "")
+    # Seconds before a failed dense index build is retried (e.g. a sleeping Space).
+    embedding_retry_after: float = float(os.getenv("EMBEDDING_RETRY_AFTER", "120"))
     embedding_text_dim: int = int(os.getenv("EMBEDDING_TEXT_DIM", "1024"))
+    # Identifies stored vectors; change it (or the revision) and everything re-embeds.
+    embedding_text_model: str = os.getenv("EMBEDDING_TEXT_MODEL", "BAAI/bge-m3")
+    embedding_text_revision: str = os.getenv("EMBEDDING_TEXT_REVISION", "main")
     embedding_image_dim: int = int(os.getenv("EMBEDDING_IMAGE_DIM", "768"))
     email_enabled: bool = os.getenv("EMAIL_ENABLED", "false").lower() == "true"
     rag_min_confidence: float = float(os.getenv("RAG_MIN_CONFIDENCE", "0.45"))

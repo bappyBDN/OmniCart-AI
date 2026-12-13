@@ -256,7 +256,8 @@ def _product_block(product, bangla=False):
         stock_text = f"মাত্র {stock}টি বাকি" if bangla else f"only {stock} left"
     else:
         stock_text = "স্টকে নেই" if bangla else "sold out"
-    lines = [f"• {product['name']} — {price} · {stock_text}"]
+    code = f" (Code: {product['product_id']})" if product.get("product_id") else ""
+    lines = [f"• {product['name']}{code} — {price} · {stock_text}"]
     if product.get("description"):
         label = "ফ্যাব্রিক ও মান" if bangla else "Fabric & build"
         lines.append(f"  {label}: {product['description'].strip()}")
@@ -309,7 +310,8 @@ def compose_visual_reply(attrs: VisualAttributes, matches, locale="en"):
         parts.append(f"আমাদের {item['name']} এর সাথে মিলে যায়, কিন্তু এখন স্টকে নেই।" if bangla else
                      f"Our {item['name']} is the closest match, but it's sold out right now.")
     if best:
-        shown = [best] + [item for item in available[1:] if item["quality"] in ("strong_match", "close", "related")][:1]
+        # Top 2-3 similar options so the customer can choose.
+        shown = [best] + [item for item in available[1:] if item["quality"] in ("strong_match", "close", "related")][:2]
         parts.append(intro)
         parts.append("\n".join(_product_block(item["product"], bangla) for item in shown))
         parts.append("এটা অর্ডার করতে চান, নাকি অন্য রঙ বা সাইজ দেখবেন?" if bangla else

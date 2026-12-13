@@ -21,9 +21,12 @@ import json
 import logging
 import math
 import re
+import struct
 import threading
-from collections import Counter
+import time
+from collections import Counter, OrderedDict
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Iterable
 
 from langchain_core.documents import Document
@@ -34,7 +37,7 @@ from backend.catalog_state import active_product, orderable
 from backend.database import transaction
 from backend.language import normalize_query
 from backend.media import product_image_url
-from backend.records import KnowledgeDocument, KnowledgeVersion, ProductAlias
+from backend.records import EmbeddingVector, KnowledgeDocument, KnowledgeVersion, ProductAlias
 from models import Policy, Product
 
 log = logging.getLogger(__name__)
@@ -299,6 +302,33 @@ def product_dict(product) -> dict:
     return data
 
 
+MAX_CHUNK_CHARS = 1800  # well inside BGE-M3's 1024-token document window
+
+
+def pack_vector(vector: list[float]) -> bytes:
+    return struct.pack(f"<{len(vector)}f", *vector)
+
+
+def unpack_vector(data: bytes, dimension: int) -> list[float]:
+    return list(struct.unpack(f"<{dimension}f", data))
+
+
+def embedding_chunks(document: Document) -> list[str]:
+    """Texts embedded for one retrieval document, each bounded in size.
+
+    Products with catalogue RAG sections get one vector per section, so a
+    question about care or sizing matches that section, not a diluted average.
+    """
+    texts = document.metadata.get("embedding_chunks") or [document.metadata["embedding_text"]]
+    chunks: list[str] = []
+    for text in texts:
+        text = " ".join(str(text).split())
+        if not text:
+            continue
+        chunks.extend([text] if len(text) <= MAX_CHUNK_CHARS else split_policy(text, 1500, 150))
+    return chunks or [document.metadata.get("title") or document.metadata["id"]]
+
+
 def split_policy(text: str, size: int = 650, overlap: int = 90) -> list[str]:
     """Paragraph/sentence-aware chunks with bounded overlap.
 
@@ -345,8 +375,15 @@ class HybridRetriever:
         self.indexes: dict[str, tuple[str, dict[str, list[float]]]] = {}
         self.loading = False
         self.failed = False
+        self.failed_at = 0.0
         self.embedding = None
         self.dense_status = "not_started" if self.dense_enabled else "disabled"
+        # Vectors are cached by text hash, so a single product edit re-embeds one
+        # document instead of the whole catalogue (each remote batch costs GPU quota).
+        self._doc_vectors: dict[str, list[float]] = {}
+        self._query_vectors: OrderedDict[str, list[float]] = OrderedDict()
+        self.build_lock = threading.Lock()
+        self.stats: dict[str, dict] = {}
 
     # ------------------------------------------------------------------
     # Corpus construction
@@ -377,17 +414,19 @@ class HybridRetriever:
         for product in query.all():
             data = product_dict(product)
             alias_text = " ".join(aliases.get(product.product_id, []))
-            embedding_text = " ".join(filter(None, [
+            base_text = " ".join(filter(None, [
                 product.product_id, product.name, product.category,
                 " ".join(product.colors or []), " ".join(product.sizes or []),
                 alias_text, product.description or "",
-                " ".join(doc["text"] for doc in product.catalog_entry.documents) if product.catalog_entry else "",
             ]))
+            sections = [doc["text"] for doc in (product.catalog_entry.documents or [])] if product.catalog_entry else []
+            embedding_text = " ".join(filter(None, [base_text, *sections]))
             documents.append(Document(
                 page_content=json.dumps(data, ensure_ascii=False),
                 metadata={
                     "id": f"product:{product.product_id}", "kind": "product", "title": product.name,
                     "shop_id": shop_id, "data": data, "embedding_text": embedding_text,
+                    "embedding_chunks": [base_text] + [f"{product.name}: {text}" for text in sections],
                     "keywords": f"{product.product_id} {product.name} {product.name} {product.category} "
                                 f"{' '.join(product.colors or [])} {' '.join(product.sizes or [])} {alias_text} "
                                 f"{product.description or ''}",
@@ -454,7 +493,8 @@ class HybridRetriever:
         digest = hashlib.sha256()
         for document in sorted(documents, key=lambda item: item.metadata["id"]):
             digest.update(document.metadata["id"].encode())
-            digest.update(document.metadata["embedding_text"].encode())
+            for chunk in embedding_chunks(document):
+                digest.update(chunk.encode())
         return digest.hexdigest()
 
     def _build_embedding(self):
@@ -462,7 +502,7 @@ class HybridRetriever:
         if settings.embedding_service_enabled:
             from backend.embedding_adapter import ServiceEmbeddings
             from backend.embedding_client import get_embedding_client
-            return ServiceEmbeddings(get_embedding_client())
+            return ServiceEmbeddings(get_embedding_client(), expected_dim=settings.embedding_text_dim)
         from langchain_huggingface import HuggingFaceEmbeddings
         return HuggingFaceEmbeddings(
             model_name=settings.embedding_model,
@@ -470,31 +510,139 @@ class HybridRetriever:
             encode_kwargs={"normalize_embeddings": True},
         )
 
+    @staticmethod
+    def model_key() -> str:
+        """Identity of stored vectors: a model/revision/dimension change re-embeds."""
+        if settings.embedding_service_enabled:
+            return (f"service:{settings.embedding_text_model}@{settings.embedding_text_revision}"
+                    f":{settings.embedding_text_dim}")
+        return f"local:{settings.embedding_model}"
+
+    # Persistent vectors are best-effort: a database hiccup only costs re-embedding.
+    def _load_stored(self, model: str, keys: list[str]) -> dict[str, list[float]]:
+        found: dict[str, list[float]] = {}
+        try:
+            with transaction() as db:
+                for start in range(0, len(keys), 500):
+                    rows = db.query(EmbeddingVector).filter(
+                        EmbeddingVector.model == model,
+                        EmbeddingVector.text_hash.in_(keys[start:start + 500])).all()
+                    for row in rows:
+                        found[row.text_hash] = unpack_vector(row.vector, row.dimension)
+        except Exception as exc:
+            log.warning("Stored vectors unavailable (%s); embedding afresh.", type(exc).__name__)
+        return found
+
+    def _store(self, model: str, items: dict[str, list[float]]) -> None:
+        if not items:
+            return
+        try:
+            with transaction() as db:
+                for key, vector in items.items():
+                    db.merge(EmbeddingVector(model=model, text_hash=key, dimension=len(vector),
+                                             vector=pack_vector(vector)))
+        except Exception as exc:
+            log.warning("Could not persist %s vectors (%s); they stay in memory.", len(items), type(exc).__name__)
+
+    def _build_index(self, shop_id: str, documents: list[Document], fingerprint: str,
+                     progress=None, force: bool = False) -> dict:
+        """Chunk, reuse stored vectors, embed only what is missing, then publish."""
+        if self.embedding is None:
+            self.embedding = self._build_embedding()
+        model = self.model_key()
+        chunk_keys: dict[str, list[str]] = {}
+        texts: dict[str, str] = {}
+        for document in documents:
+            keys = []
+            for chunk in embedding_chunks(document):
+                key = self._text_key(chunk)
+                texts.setdefault(key, chunk)
+                keys.append(key)
+            chunk_keys[document.metadata["id"]] = keys
+        wanted = list(texts)
+        if force:
+            cached: dict[str, list[float]] = {}
+        else:
+            cached = {key: self._doc_vectors[key] for key in wanted if key in self._doc_vectors}
+            stored = self._load_stored(model, [key for key in wanted if key not in cached])
+            self._doc_vectors.update(stored)
+            cached.update(stored)
+        missing = [key for key in wanted if key not in cached]
+        total, done = len(wanted), len(wanted) - len(missing)
+        if progress:
+            progress(done, total)
+        batch_size = max(1, int(getattr(self.embedding, "batch_size", 32) or 32))
+        for start in range(0, len(missing), batch_size):
+            batch = missing[start:start + batch_size]
+            fresh = self.embedding.embed_documents([texts[key] for key in batch])
+            if len(fresh) != len(batch):
+                raise RuntimeError("embedding count mismatch")
+            produced = dict(zip(batch, fresh))
+            self._doc_vectors.update(produced)
+            self._store(model, produced)  # partial progress survives a failure
+            done += len(batch)
+            if progress:
+                progress(done, total)
+        if len(self._doc_vectors) > 50_000:
+            self._doc_vectors = {key: self._doc_vectors[key] for key in wanted}
+        index = {doc_id: [self._doc_vectors[key] for key in keys] for doc_id, keys in chunk_keys.items()}
+        stats = {"documents": len(documents), "chunks": total, "embedded": len(missing),
+                 "reused": total - len(missing), "model": model,
+                 "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        with self.lock:
+            self.indexes[shop_id] = (fingerprint, index)
+            self.stats[shop_id] = stats
+            self.dense_status = "ready"
+            self.failed = False
+        log.info("Dense index ready for %s: %s documents, %s chunks (%s newly embedded).",
+                 shop_id, len(documents), total, len(missing))
+        return stats
+
     def _warm(self, shop_id: str, documents: list[Document], fingerprint: str) -> None:
         try:
-            if self.embedding is None:
-                self.embedding = self._build_embedding()
-            vectors = self.embedding.embed_documents([document.metadata["embedding_text"] for document in documents])
-            with self.lock:
-                self.indexes[shop_id] = (fingerprint, {document.metadata["id"]: vector for document, vector in zip(documents, vectors)})
-                self.dense_status = "ready"
+            with self.build_lock:
+                self._build_index(shop_id, documents, fingerprint)
         except Exception as exc:
             # Reason strings are safe (network/provider status); they never carry keys.
             log.warning("Dense index unavailable; lexical RAG remains active (%s: %s).",
                         type(exc).__name__, exc)
             with self.lock:
                 self.failed = True
+                self.failed_at = time.monotonic()
                 self.dense_status = "unavailable"
         finally:
             with self.lock:
                 self.loading = False
+
+    def reindex(self, shop_id: str, progress=None, force: bool = False) -> dict:
+        """Synchronous full rebuild for the admin "embed now" action. Raises on failure."""
+        if not self.dense_enabled:
+            raise RuntimeError("Dense search is disabled: set EMBEDDING_SERVICE_ENABLED=true")
+        documents = self.documents(shop_id)
+        if not documents:
+            raise RuntimeError("Nothing to index: the catalogue and knowledge base are empty")
+        with self.build_lock:
+            with self.lock:
+                self.loading, self.dense_status = True, "indexing"
+            try:
+                return self._build_index(shop_id, documents, self._index_fingerprint(documents), progress, force)
+            except Exception:
+                with self.lock:
+                    self.failed, self.failed_at, self.dense_status = True, time.monotonic(), "unavailable"
+                raise
+            finally:
+                with self.lock:
+                    self.loading = False
 
     def warm(self, shop_id: str):
         documents = self.documents(shop_id)
         fingerprint = self._index_fingerprint(documents)
         with self.lock:
             current = self.indexes.get(shop_id)
-            should_start = bool(documents) and self.dense_enabled and not self.loading and not self.failed and (
+            # A failed build (sleeping Space, cold start, quota) is retried after a
+            # cooldown instead of disabling dense search for the process lifetime.
+            retry_ok = not self.failed or time.monotonic() - self.failed_at >= settings.embedding_retry_after
+            should_start = bool(documents) and self.dense_enabled and not self.loading and retry_ok and (
                 not current or current[0] != fingerprint
             )
             if should_start:
@@ -516,6 +664,24 @@ class HybridRetriever:
     # ------------------------------------------------------------------
     # Ranking helpers
     # ------------------------------------------------------------------
+    @staticmethod
+    def _text_key(text: str) -> str:
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    def _query_vector(self, text: str) -> list[float]:
+        key = self._text_key(text)
+        with self.lock:
+            cached = self._query_vectors.get(key)
+            if cached is not None:
+                self._query_vectors.move_to_end(key)
+                return cached
+        vector = self.embedding.embed_query(text)
+        with self.lock:
+            self._query_vectors[key] = vector
+            while len(self._query_vectors) > 512:
+                self._query_vectors.popitem(last=False)
+        return vector
+
     @staticmethod
     def _cosine(a: list[float], b: list[float]) -> float:
         if not a or not b or len(a) != len(b):
@@ -606,12 +772,15 @@ class HybridRetriever:
         dense_scores: dict[str, float] = {}
         if index and self.embedding:
             try:
-                query_vector = self.embedding.embed_query(plan.normalised)
+                query_vector = self._query_vector(plan.normalised)
                 for document in documents:
-                    vector = index[1].get(document.metadata["id"])
-                    if not vector:
+                    vectors = index[1].get(document.metadata["id"])
+                    if not vectors:
                         continue
-                    similarity = self._cosine(query_vector, vector)
+                    if vectors and isinstance(vectors[0], (int, float)):
+                        vectors = [vectors]
+                    # A document scores by its best-matching chunk.
+                    similarity = max(self._cosine(query_vector, vector) for vector in vectors)
                     if similarity >= self.dense_min_similarity:
                         dense_scores[document.metadata["id"]] = similarity
             except Exception:

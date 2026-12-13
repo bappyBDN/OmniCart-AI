@@ -1,5 +1,7 @@
 # Environments
 .env
+# Old un-dotted copy of the secrets file; the app reads .env only.
+/env
 .env.*
 !.env.example
 .venv/

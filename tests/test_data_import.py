@@ -204,4 +204,8 @@ def test_postgres_schema_isolation_sql_and_validation():
         valid_schema('omnicart"; DROP TABLE orders; --')
     # SQLite ignores the setting; building a PostgreSQL engine never connects.
     make_engine("sqlite://", "omnicart")
+    try:
+        import psycopg  # noqa: F401  (its C library can be blocked on locked-down PCs)
+    except ImportError:
+        return
     make_engine("postgresql://u:p@db.invalid:5432/x", "omnicart")

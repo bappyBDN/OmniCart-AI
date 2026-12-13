@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import Chat, { ProductCards, SourceList } from './Chat'
+import Chat, { ProductCards, SourceList, visibleText } from './Chat'
 
 afterEach(cleanup)
 
@@ -44,5 +44,12 @@ describe('conversation checkout continuity', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
     await screen.findByText('Delivery depends on the address zone.')
     await waitFor(() => expect(screen.getByRole('button', { name: /Review 2 × Protein Powder/ })).toBeInTheDocument())
+  })
+})
+
+describe('visibleText', () => {
+  it('hides internal source tags from customers', () => {
+    expect(visibleText('Delivery takes 3 days. [edgecase:del_time_001]')).toBe('Delivery takes 3 days.')
+    expect(visibleText('- **Shirt** — ৳25 [product:SKU_101]\n- Mug [policy:POL_1]')).toBe('- **Shirt** — ৳25\n- Mug')
   })
 })

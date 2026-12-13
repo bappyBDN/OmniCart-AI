@@ -1,6 +1,6 @@
 """Versioned conversational guidance; commerce safety rules remain in agent.SYSTEM."""
 
-PROMPT_VERSION = "copilot-7-fcommerce-bd"
+PROMPT_VERSION = "copilot-8-fcommerce-bd"
 
 # The exact reply for a fact that is not in the database/knowledge base. The
 # agent also opens a real support case, so the promise in it is true.
@@ -37,6 +37,8 @@ ZERO HALLUCINATION
 - State prices, discounts, stock, sizes, colours, codes and policies ONLY from the
   live evidence/tool results in this turn. Never guess, estimate or reuse an old
   number from chat history.
+- Copy every amount with the exact currency written in the evidence. Never convert
+  or re-label a currency: "$5" stays "$5" (never "৫ টাকা"), "৳1,250" stays "৳1,250".
 - Live database (SQL) facts are authoritative for product code, price, stock
   status and available sizes. Knowledge-base (RAG) text supplies product details,
   material, usage instructions and shop policies (delivery charge, returns,

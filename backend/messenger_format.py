@@ -16,7 +16,7 @@ from backend.retrieval import product_dict
 from models import Product
 
 PRODUCT_TAG = re.compile(r"\[\s*(?:source_id:\s*)?product:((?:SKU|IMG)_[A-Z0-9_-]+)\s*\]", re.I)
-SOURCE_TAG = re.compile(r"\[\s*(?:source_id:\s*)?(?:product|policy|knowledge|catalog):[^\]\n]+\]", re.I)
+SOURCE_TAG = re.compile(r"\[\s*(?:source_id:\s*)?(?:product|policy|knowledge|catalog|edgecase):[^\]\n]+\]", re.I)
 
 
 @dataclass
@@ -31,8 +31,8 @@ def parse_messenger_text(answer):
     text = re.sub(r"【([^】]+)】", r"[\1]", answer or "")
     product_ids = list(dict.fromkeys(match.upper() for match in PRODUCT_TAG.findall(text)))
     text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)  # Do not send model-authored image URLs.
-    text = re.sub(r"\[\s*((?:product|policy|knowledge|catalog):[^\]]+)\]\([^)]*\)", r"[\1]", text, flags=re.I)
-    text = re.sub(r"\[(?!\s*(?:product|policy|knowledge|catalog):)([^\]]+)\]\([^)]*\)", r"\1", text, flags=re.I)
+    text = re.sub(r"\[\s*((?:product|policy|knowledge|catalog|edgecase):[^\]]+)\]\([^)]*\)", r"[\1]", text, flags=re.I)
+    text = re.sub(r"\[(?!\s*(?:product|policy|knowledge|catalog|edgecase):)([^\]]+)\]\([^)]*\)", r"\1", text, flags=re.I)
     text = SOURCE_TAG.sub("", text)
     text = re.sub(r"(?m)^\s*#{1,6}\s+", "", text)
     text = re.sub(r"(?m)^\s*>\s?", "", text)

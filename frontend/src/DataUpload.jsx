@@ -89,6 +89,8 @@ export function DataUpload({ request, notify }) {
 
     <div className="data-stats">{STAT_LABELS.map(([key, label]) => <div className="panel data-stat" key={key}><small>{label}</small><strong>{status ? (status.counts[key] ?? 0).toLocaleString() : '—'}</strong></div>)}</div>
 
+    {status?.unfilled_edgecases?.length > 0 && <p className="data-error"><AlertTriangle size={13} />{status.unfilled_edgecases.length} edge-case answer{status.unfilled_edgecases.length > 1 ? 's' : ''} still contain{status.unfilled_edgecases.length > 1 ? '' : 's'} template text in [brackets] ({status.unfilled_edgecases.join(', ')}). Customers asking these are handed to your team until you fill in the real values in edgecase.json and upload it again.</p>}
+
     <div className="data-grid">
       <div className="panel data-index">
         <div className="data-row"><span className={`live-dot ${status?.dense_status === 'ready' ? '' : 'offline'}`} /><strong>{DENSE_LABEL[status?.dense_status] || 'Loading…'}</strong></div>

@@ -166,6 +166,10 @@ def test_llm_receives_eight_recent_turns_and_original_followup(store, monkeypatc
             return AIMessage(content=answer)
 
     monkeypatch.setattr(agent, 'chat_model', lambda schema=None, **kwargs: Model(schema))
+    # A SHOP_NAME in the developer's .env would override the database name.
+    import dataclasses
+    monkeypatch.setattr(agent, 'settings', dataclasses.replace(agent.settings, shop_name=''))
+    agent._shop_names.clear()
     response = agent.run_agent(store['customer_id'], 'shop_01', 'Premium Cotton T-Shirt details', history)
     assert not response['degraded']
     assert len(captured[0][1:-1]) == 16

@@ -69,7 +69,19 @@ def data_status(session=Depends(admin_session)):
         "database_schema": settings.database_schema or "public",
         "job": data_import.latest_job(session.shop_id),
         "bundled_files": [f for f in data_import.BUNDLED_FILES if (data_import.ROOT / "Data" / f).exists()],
+        "unfilled_edgecases": _unfilled_edgecases(session.shop_id),
     }
+
+
+def _unfilled_edgecases(shop_id):
+    """Edge-case answers still holding template text like "[120/150]": the bot
+    escalates these to a person instead of sending them, until they are filled."""
+    from backend.agent import unfilled_placeholder
+    from backend.records import EdgeCaseQA
+    with transaction() as db:
+        rows = db.query(EdgeCaseQA).filter_by(shop_id=shop_id).all()
+        return sorted(row.source_id for row in rows
+                      if any(unfilled_placeholder(text) for text in (row.responses or {}).values()))
 
 
 @router.get("/embedding-health")

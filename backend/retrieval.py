@@ -73,6 +73,8 @@ ALIASES = {
     "হুডি": "hoodie", "বোতল": "bottle", "বাতি": "lamp", "যোগা": "yoga", "ম্যাট": "mat",
     "রিফান্ড": "refund", "টাকা ফেরত": "refund", "ফেরত": "return", "রিটার্ন": "return",
     "ডেলিভারি": "delivery shipping", "শিপিং": "shipping", "পেমেন্ট": "payment",
+    # "কত দিনে পাবো?" / "কবে পাবো?" in a shop chat asks for delivery time.
+    "দিনে": "days delivery", "কবে": "when delivery",
     "চার্জ": "charge", "খরচ": "charge cost", "শহর": "city", "শহরের": "city",
     "ভিতরে": "inside", "ভেতরে": "inside", "বাইরে": "outside",
     "ওয়ারেন্টি": "warranty", "ওয়ারেন্টি": "warranty", "বাতিল": "cancellation",

@@ -144,7 +144,8 @@ def main():
                            "route": data.get("route"), "tier": data.get("model_tier"), "intent": data.get("intent"),
                            "handoff": bool(data.get("handoff")), "offer_handoff": data.get("offer_handoff"),
                            "latency_ms": data.get("latency_ms"), "sources": [s.get("id") for s in data.get("sources", [])][:5],
-                           "cost_usd": (data.get("usage") or {}).get("estimated_cost_usd")}
+                           "cost_usd": (data.get("usage") or {}).get("estimated_cost_usd"),
+                           "trace": [f"{t.get('node')}: {t.get('detail')}" for t in data.get("trace", [])][-6:]}
                     report.append(row)
                     flag = " !! " + ", ".join(row["issues"]) if row["issues"] else ""
                     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")

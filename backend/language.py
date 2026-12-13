@@ -23,6 +23,10 @@ BANGLISH = {
     "keno": "why", "kano": "why", "khabo": "consume", "khawa": "consume",
     "khেতে": "consume", "khete": "consume", "nibo": "take", "nebo": "take",
     "kinbo": "buy", "kinte": "buy", "korte": "", "bolo": "tell", "bolen": "tell",
+    "dine": "days delivery", "kivabe": "how", "kemne": "how", "kobe": "when", "koydin": "how many days", "takar": "",
+    "prise": "price", "tshrt": "tshirt", "tshirts": "tshirt",
+    "bkash": "bkash mobile wallet payment", "bikash": "bkash mobile wallet payment",
+    "nagad": "nagad mobile wallet payment", "rocket": "rocket mobile wallet payment",
     # Garment and dress vocabulary (Banglish -> English).
     "kurti": "kurti tunic", "kurtii": "kurti tunic", "kurta": "kurti tunic", "tunic": "tunic",
     "dress": "dress", "gown": "gown dress", "frock": "frock dress", "anarkali": "anarkali", "ankarkali": "anarkali",
@@ -53,6 +57,15 @@ STRONG_MARKERS = {
     "eta", "ata", "eita", "aita", "oita", "etar", "atar", "eitar", "aitar",
     "keno", "kano", "khabo", "khawa", "khete", "nibo", "nebo", "kinbo", "kinte",
     "korte", "bolo", "bolen", "taka", "tk",
+    # Everyday Banglish verbs, pronouns and particles (none is an English word).
+    "ami", "amra", "apnara", "apnar", "tumi", "tomar", "kon", "kivabe", "kemne", "kemon", "kobe",
+    "parbo", "jabe", "korbo", "korle", "korechi", "dite", "nite", "deya", "debo", "dibo", "diben",
+    "hoyeche", "hoye", "peyechi", "pathiyechen", "esheche", "dekhlam", "dekhacche", "kintu", "ektu",
+    "komano", "lagbe", "naki", "nai", "nei", "bhul", "vul", "valo", "bhalo", "khub", "bolte",
+    "shathe", "sathe", "vai", "bhai", "apu", "dhakar", "porte", "mapbo", "banano", "baki",
+    "shamne", "khule", "hole", "thakle", "bastobe", "temoni", "thik", "acha", "accha", "koydin",
+    "takar", "pp", "na", "ki", "kora", "khaichen", "achen", "ajke", "ajker", "khela", "khelay", "jitbe",
+    "koreche", "korben", "jante", "chacchi", "dorkar", "ekhon", "kalke", "porshu",
 }
 
 

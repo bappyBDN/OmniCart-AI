@@ -13,12 +13,28 @@ def smalltalk_reply(query, locale="en"):
     greeting = r"(?:hi|hello|hey|good morning|good afternoon|good evening|হাই|হ্যালো|সালাম|আসসালামু আলাইকুম|assalamualaikum)"
     addressee = r"(?:[,\s]+(?:ai|bot|there|omnicart|friend|assistant))?"
     wellbeing = r"(?:how are you(?: doing)?|how's it going|how is it going|কেমন আছ(?:েন|ো)?|কেমন আছেন)"
-    if re.fullmatch(greeting + addressee + r"(?:[,.!?\s]+" + wellbeing + r")?", text):
-        return "হ্যালো! কী খুঁজছেন আজ? পছন্দ করতে সাহায্য করতে পারি।" if bangla else "Hi! What are you shopping for today? I'd be happy to help you find something."
-    if re.fullmatch(wellbeing, text):
-        return "আমি সাহায্য করতে প্রস্তুত! আজ কী খুঁজছেন?" if bangla else "I'm here and ready to help! What are you looking for today?"
-    if re.fullmatch(r"(?:thanks|thank you|thank you so much|ধন্যবাদ|dhonnobad|dhanyabad)(?:\s+(?:ai|bot|omnicart))?", text):
-        return "স্বাগতম! আর কিছু লাগলে বলবেন।" if bangla else "You're welcome! Let me know if you'd like anything else."
+    salam = r"(?:assalamu?\s*alaikum|asalamu?\s*alaikum|assalamualaikum|salam|সালাম|আসসালামু?\s*আলাইকুম)"
+    honorific = r"(?:[,\s]+(?:vai|bhai|apu|ভাই|ভাইয়া|আপু))?"
+    match = (re.fullmatch(greeting + addressee + honorific + r"(?:[,.!?\s]+" + wellbeing + r")?", text)
+             or re.fullmatch(salam + honorific + r"(?:[,.!?\s]+" + wellbeing + r")?", text))
+    if match:
+        if re.search(r"সালাম|আসসালাম|salam|alaikum", text):
+            # Answer a salam with a salam, in the script the customer used.
+            bangla = bangla or bool(re.search(r"[\u0980-\u09ff]", text))
+            opener = "ওয়ালাইকুম আসসালাম! 😊" if bangla else "Walaikum assalam! 😊"
+        else:
+            opener = "হ্যালো! 😊" if bangla else "Hi there! 😊"
+        if re.search(wellbeing, text):
+            opener += " আলহামদুলিল্লাহ, ভালো আছি।" if bangla else " I'm doing well, thank you."
+        return opener + (" বলুন, আজ কী খুঁজছেন? আমি সাহায্য করছি।" if bangla else " What are you looking for today?")
+    if re.fullmatch(wellbeing + honorific, text):
+        return ("আলহামদুলিল্লাহ, ভালো আছি! আপনি কেমন আছেন? বলুন, আজ কী খুঁজছেন? 😊" if bangla else
+                "I'm doing well, thanks for asking! How can I help you today? 😊")
+    if re.fullmatch(r"(?:(?:ok|okay|accha|acha|thik ache|আচ্ছা|ঠিক আছে|ওকে)[,\s]+)?"
+                    r"(?:thanks|thank you|thank you so much|thanks a lot|tnx|thx|ধন্যবাদ|অনেক ধন্যবাদ|"
+                    r"dhonnobad|dhanyabad|onek dhonnobad)(?:\s+(?:ai|bot|omnicart|vai|bhai|apu|ভাই|আপু))?", text):
+        return ("আপনাকেও ধন্যবাদ! 😊 আর কিছু লাগলে যেকোনো সময় জানাবেন।" if bangla else
+                "You're most welcome! 😊 Just message me anytime you need anything else.")
     return None
 
 
@@ -110,7 +126,7 @@ def purchase_request(query):
     # "don't order", "অর্ডার করবেন না", "order korben na" are refusals, not intents.
     if purpose_question(query) or re.search(
         r"\b(?:don't|do\s+not|not\s+ready|cancel|cancellation|refund|return|exchange|track|status)\b|"
-        r"\bhow\s+(?:do|can|to)\b|বাতিল|রিফান্ড|ফেরত|কিনব\s*না|নেব\s*না|চাই\s*না|"
+        r"\bhow\s+(?:do|can|to)\b|\b(?:which|kon)\s+size\b|\bsize\s+(?:kon|ki)\b|কোন\s*সাইজ|বাতিল|রিফান্ড|ফেরত|কিনব\s*না|নেব\s*না|চাই\s*না|"
         r"অর্ডার\s*\S*\s*না|order\s+(?:kor|korbo|korben|koro|dibo|diben|di|de|deo|na)\w*\s+na\b", text):
         return False
     return bool(re.search(
@@ -165,6 +181,12 @@ def named_quantity(query):
     """Explicit purchase units, excluding weights, prices, dates and product sizes."""
     text = normalize_query(query).text
     match = re.search(r"(?<![\d.\-])([1-9]\d{0,2})\s*(?:packs?|packets?|pcs?|pieces?|units?|টি|টা|প্যাকেট)(?!\w)", text)
+    if not match:
+        # Banglish counters ("5 ta", "2 ti") are dropped by normalisation: read the raw text.
+        raw = query.casefold()
+        match = re.search(r"(?<![\d.\-])([1-9]\d{0,2})\s*(?:ta|ti|pis|piece)\b", raw)
+        if match and re.search(r"(?:size|সাইজ|number|no)\s*$", raw[:match.start()]):
+            match = None  # "size 38 ta" is a size, not a quantity
     if not match:
         match = re.search(r"\b(?:buy|order|purchase|take)\s+([1-9]\d{0,2})(?![\d.])\b", text)
     return int(match.group(1)) if match else None

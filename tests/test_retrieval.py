@@ -1,7 +1,9 @@
 import pytest
 
 from backend.database import transaction
-from backend.retrieval import HybridRetriever, expand, split_policy, tokens
+from backend.records import CatalogEntry
+from backend.retrieval import (HybridRetriever, accessory_mismatch, analyse_query,
+                               budget_limit, expand, split_policy, tokens)
 from models import Product
 
 
@@ -173,3 +175,69 @@ def test_dense_index_reuses_cached_vectors_and_retries_after_failure(store, monk
     retriever._query_vector("nil shari")
     retriever._query_vector("nil shari")
     assert calls == ["nil shari"]
+
+
+# --- regression: negated colours, budgets and the accessory guard -------------
+
+
+def test_excluded_colour_is_dropped_from_the_plan():
+    plan = analyse_query("Show me blue tunics under BDT 1400 that are in stock. Exclude red items.")
+    assert plan.colors == {"blue"}
+    assert plan.excluded_colors == {"red"}
+    assert plan.max_price == 1400
+    assert plan.in_stock is True
+
+
+def test_bangla_negation_and_bengali_digit_budget():
+    plan = analyse_query("১৪০০ টাকার মধ্যে নীল বা সবুজ কুর্তি চাই, লাল নয়।")
+    assert plan.colors == {"blue", "green"}
+    assert plan.excluded_colors == {"red"}
+    assert plan.max_price == 1400
+
+
+def test_trailing_not_negates_only_the_following_colour():
+    plan = analyse_query("I want a red kurti, not blue.")
+    assert plan.colors == {"red"}
+    assert plan.excluded_colors == {"blue"}
+    # A question with no price in it must not invent a ceiling.
+    assert analyse_query("what is your return window").max_price is None
+
+
+def test_budget_limit_reads_bdt_and_bengali_digits():
+    assert budget_limit("show shirts under $30") == 30
+    assert budget_limit("under BDT 1400") == 1400
+    assert budget_limit("within ১৪০০ টাকা") == 1400
+    assert budget_limit("how much does shipping cost") is None
+
+
+def test_excluded_colour_is_absent_from_results(store):
+    results = HybridRetriever(False).search("show shirts excluding red", "shop_01", "product", 10)
+    titles = [result["title"] for result in results]
+    assert "Premium Cotton T-Shirt" in titles
+    assert "Polo Shirt" not in titles  # its confirmed colour is red
+
+
+def test_colour_observed_in_the_photo_is_still_discoverable(store):
+    # No confirmed variants: colour filtering must not make the product unreachable.
+    with transaction() as db:
+        db.add(Product(product_id="IMG_900", name="Teal Scenic Tunic", category="Apparel",
+                       price=1299, stock_count=12, colors=[], sizes=[],
+                       description="Teal tunic with a scenic panel", shop_id="shop_01"))
+        db.flush()
+        db.add(CatalogEntry(shop_id="shop_01", product_id="IMG_900", active=True,
+                            payload={"visual_attributes": {"observed_colors": ["teal", "blue"]}},
+                            documents=[]))
+    results = HybridRetriever(False).search("teal tunic", "shop_01", "product", 5)
+    assert [result["title"] for result in results] == ["Teal Scenic Tunic"]
+
+    # The same product must be dropped when its colour is explicitly excluded.
+    results = HybridRetriever(False).search("teal tunic excluding teal", "shop_01", "product", 5)
+    assert [result["title"] for result in results] == []
+
+
+def test_accessory_guard_only_fires_on_the_head_noun():
+    # "sleeve" merely modifies the garment; judging it would hide tunics.
+    assert accessory_mismatch("Short-Sleeve Tunic", {"tunic"}) is False
+    # A stand sold *as* a stand is an accessory the customer never asked for.
+    assert accessory_mismatch("Laptop Stand", {"laptop"}) is True
+    assert accessory_mismatch("Laptop Stand", {"laptop", "stand"}) is False

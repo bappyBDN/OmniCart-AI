@@ -197,20 +197,41 @@ def tokens(text: str) -> list[str]:
     return _token_list(expand(text))
 
 
+def accessory_mismatch(title: str, query_terms) -> bool:
+    """True when the product is *named as* an accessory the customer never asked for.
+
+    Only the head noun counts. "Short-Sleeve Tunic" is a tunic (sleeve merely
+    modifies it), while "Laptop Sleeve" is sold as a sleeve -- judging every
+    occurrence would hide whole garment types from a tunic query.
+    """
+    words = _token_list(title)
+    if not words:
+        return False
+    head = words[-1]
+    return head in ACCESSORY_WORDS and head not in set(query_terms)
+
+
+_BN_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
+
+
 def budget_limit(query: str):
+    # "BDT 1400" and "১৪০০ টাকার মধ্যে" both mean a 1400 ceiling.
+    value = (query or "").translate(_BN_DIGITS)
     patterns = (
-        r"(?:under|below|less than|within|max(?:imum)?|budget(?: of)?|up to|মধ্যে|নিচে|কম)\s*[$৳]?\s*([\d,]+(?:\.\d+)?)",
-        r"([\d,]+(?:\.\d+)?)\s*(?:under|within|dollars?|taka|tk|৳|bdt)",
+        r"(?:under|below|less than|within|max(?:imum)?|budget(?: of)?|up to|মধ্যে|নিচে|কম)"
+        r"\s*(?:[$৳]|bdt|taka|tk|usd|dollars?)?\s*([\d,]+(?:\.\d+)?)",
+        r"([\d,]+(?:\.\d+)?)\s*(?:under|within|of|dollars?|usd|taka|tk|bdt|টাকা|টাকার|৳)",
     )
     for pattern in patterns:
-        match = re.search(pattern, query, re.I)
+        match = re.search(pattern, value, re.I)
         if match:
             return float(match[1].replace(",", ""))
     return None
 
 
 def minimum_price(query: str):
-    match = re.search(r"(?:over|above|more than|starting at)\s*[$৳]?\s*([\d,]+(?:\.\d+)?)", query, re.I)
+    value = (query or "").translate(_BN_DIGITS)
+    match = re.search(r"(?:over|above|more than|starting at)\s*[$৳]?\s*([\d,]+(?:\.\d+)?)", value, re.I)
     return float(match[1].replace(",", "")) if match else None
 
 
@@ -221,12 +242,38 @@ class QueryPlan:
     locale: str
     terms: tuple[str, ...]
     colors: frozenset[str]
+    excluded_colors: frozenset[str]
     size: str | None
     max_price: float | None
     min_price: float | None
     in_stock: bool | None
     category: str | None
     groups: tuple[frozenset[str], ...]
+
+
+# Colour words the customer explicitly rules out ("exclude red", "লাল নয়", "lal na").
+# Markers are only trusted in a short window so "I want red, not blue" still
+# negates blue rather than red.
+_PRE_NEGATION = {
+    "exclude", "excluding", "excluded", "except", "without", "avoid", "avoiding",
+    "never", "not", "no", "other", "than", "minus", "leaving",
+    "বাদ", "ছাড়া", "আর", "বাদে",
+}
+_POST_NEGATION = {"নয়", "না", "নয়া", "na", "no", "বাদ", "ছাড়া"}
+
+
+def split_colors(query: str, colors: frozenset[str]) -> frozenset[str]:
+    """Colours named in a negation window, removed from the positive filter."""
+    words = [w.casefold() for w in re.findall(r"[\w\u0980-\u09ff]+", (query or "").casefold(), re.UNICODE)]
+    excluded = set()
+    for index, word in enumerate(words):
+        if word not in colors:
+            continue
+        before = words[max(0, index - 2):index]
+        after = words[index + 1:index + 2]
+        if set(before) & _PRE_NEGATION or set(after) & _POST_NEGATION:
+            excluded.add(word)
+    return frozenset(excluded)
 
 
 def _extract_size(query: str) -> str | None:
@@ -248,6 +295,8 @@ def analyse_query(query: str) -> QueryPlan:
     term_list = _token_list(normalised)
     term_set = set(term_list)
     colors = frozenset(term_set & COLOR_CANONICAL)
+    excluded_colors = split_colors(normalised, colors)
+    colors = colors - excluded_colors
     size = _extract_size(query)
     stock_state = None
     if re.search(r"out of stock|sold out|স্টক\s*নেই|স্টকে\s*নেই|stock\s*শূন্য", normalised, re.I):
@@ -269,6 +318,7 @@ def analyse_query(query: str) -> QueryPlan:
         locale=normalize_query(query).locale,
         terms=tuple(sorted(term_set)),
         colors=colors,
+        excluded_colors=excluded_colors,
         size=size,
         max_price=budget_limit(normalised),
         min_price=minimum_price(normalised),
@@ -397,8 +447,6 @@ class HybridRetriever:
         if plan:
             if plan.category:
                 query = query.filter(func.lower(Product.category) == plan.category.lower())
-            if plan.colors:
-                query = query.filter(or_(*[cast(Product.colors, String).ilike(f"%{color}%") for color in plan.colors]))
             if plan.size:
                 query = query.filter(cast(Product.sizes, String).ilike(f'%"{plan.size}"%'))
             effective = case((Product.discounted_price.is_not(None) & (Product.discounted_price < Product.price),
@@ -446,16 +494,17 @@ class HybridRetriever:
             source = localized.get(policy.policy_id)
             text = policy.policy_text
             if source:
-                # SQL is authoritative. Do not repeat old answers after a policy edit.
+                # SQL is authoritative. Localized policy bodies are kept only while
+                # their source hash still matches; after an edit they are stale.
                 current = hashlib.sha256(policy.policy_text.encode()).hexdigest() == source.source_hash
                 for locale, translation in source.translations.items():
-                    if current and locale != "en":
-                        text += "\n" + translation
-                    else:
-                        # Legacy FAQ blocks repeated the answer on the next line.
-                        # Retain only each question, never that copied answer.
-                        text += "\n" + "\n".join(part.split("\n", 1)[0]
-                                                  for part in translation.split("\nFAQ: ")[1:])
+                    body, *faqs = translation.split("\nFAQ: ")
+                    # The English body is the canonical policy text already added above.
+                    if locale != "en" and current:
+                        text += "\n" + body
+                    # Every FAQ block repeats the answer on its second line; only the
+                    # question is a useful alias, so never index that copied answer.
+                    text += "\n" + "\n".join(part.split("\n", 1)[0] for part in faqs)
             for index, chunk in enumerate(split_policy(text)):
                 embedding_text = f"{policy.policy_type} {policy.policy_type} {chunk}"
                 documents.append(Document(
@@ -821,9 +870,16 @@ class HybridRetriever:
                 if plan.groups and not any(group & query_terms and group & set(_token_list(document.metadata["title"])) for group in plan.groups):
                     continue
                 title_terms = set(_token_list(document.metadata["title"]))
-                if plan.groups and (title_terms & ACCESSORY_WORDS) and not (title_terms & ACCESSORY_WORDS & query_terms):
+                if plan.groups and accessory_mismatch(document.metadata["title"], query_terms):
                     continue
-                if plan.colors and not plan.colors.intersection(tokens(" ".join(data.get("colors", [])))):
+                # Discovery search matches confirmed variants *and* colours observed in
+                # the photo (products with no confirmed variants would otherwise be
+                # unreachable). Aggregate counts keep using confirmed colours only.
+                search_colors = tokens(" ".join((data.get("colors") or [])
+                                                + (data.get("observed_colors") or [])))
+                if plan.colors and not plan.colors.intersection(search_colors):
+                    continue
+                if plan.excluded_colors and plan.excluded_colors.intersection(search_colors):
                     continue
                 if plan.size and plan.size.casefold() not in [size.casefold() for size in data.get("sizes", [])]:
                     continue

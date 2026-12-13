@@ -22,7 +22,7 @@ from langgraph.graph import END, START, StateGraph
 
 from backend.conversation import alternative_request
 from backend.mcp_client import get_gateway
-from backend.retrieval import ACCESSORY_WORDS, TYPE_GROUPS, analyse_query, retriever, tokens
+from backend.retrieval import TYPE_GROUPS, analyse_query, accessory_mismatch, retriever, tokens
 
 log = logging.getLogger(__name__)
 
@@ -56,7 +56,7 @@ def _product_relevant(product, plan):
     title_terms = set(tokens(product.get("name", "")))
     if plan.groups and not any(group & query_terms and group & title_terms for group in plan.groups):
         return False
-    if plan.groups and (title_terms & ACCESSORY_WORDS) and not (title_terms & ACCESSORY_WORDS & query_terms):
+    if plan.groups and accessory_mismatch(product.get("name", ""), query_terms):
         return False
     if product.get("product_id", "").casefold() in plan.normalised.casefold():
         return True

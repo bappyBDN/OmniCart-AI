@@ -124,7 +124,7 @@ ORDINALS = (
 # "black color ta", "kalo ta", "hoodie ta", "navy blue tar" — an attribute picked from a list.
 TA_REFERENCE = re.compile(r"\b(?:ta|tar|ti|tir|tai|gula|gulo)\b|(?<=\S)(?:টা|টার|টি|টির)\b", re.I)
 PRODUCT_QUESTION = re.compile(
-    r"\b(?:price|dam|daam|koto|cost|stock|ache|ase|available|size|sizes|colou?rs?|rong|material|fabric|"
+    r"\b(?:price|dam|daam|koto|cost|stock|ache|achee|ase|available|size|sizes|colou?rs?|colou?re|rong|koyta|material|fabric|"
     r"details?|photo|picture|chobi|lagbe|nibo|nebo|kinbo|order)\b|দাম|কত|স্টক|আছে|সাইজ|রঙ|ছবি|লাগবে|নেব|নিব|কিনব|অর্ডার",
     re.I)
 POLICY = re.compile(
@@ -141,7 +141,7 @@ SIZE_TOKEN = re.compile(r"\b(XXXL|XXL|XL|XS|S|M|L|\d{2})\b", re.I)
 SIZE_WORDS = {"small": "S", "medium": "M", "large": "L", "extra large": "XL"}
 PHONE = re.compile(r"(?<!\d)(?:\+?88)?(01[3-9]\d{8})(?!\d)")
 NAME = re.compile(
-    r"(?:\bamar\s+nam(?:e)?\b|\bmy\s+name\s+is\b|\bname\s*[:：]|\bnam\s*[:：]|\bami\b(?=\s+[A-Z])|আমার\s+নাম)\s*[:：]?\s*"
+    r"(?:\bamar\s+nam(?:e)?\b|\bmy\s+name\s+is\b|\bname\s*[:：]|\bnam\s*[:：]|\bami\b(?=\s+(?-i:[A-Z]))|আমার\s+নাম)\s*[:：]?\s*"
     r"([A-Za-zঀ-৿][A-Za-zঀ-৿.'\- ]{1,40}?)"
     r"(?=\s*(?:,|।|\.|\bnumber\b|\bphone\b|\bmobile\b|\baddress\b|\bthikana\b|\band\b|\bar\b|নম্বর|ফোন|ঠিকানা|$))", re.I)
 NOT_A_NAME = re.compile(r"\b(?:ki|kি|koto|what|na|nai|janen|bolchi|bolbo)\b|কী|কি|কত", re.I)
@@ -214,7 +214,8 @@ def customer_details(text):
 QUESTION_FILLER = set("""price prices size sizes color colors colour colours stock available availability how much many what
 which is are its it the this that these details detail photo picture image material fabric quality ki kii koto ache ase
 er ar ta tar ti vai bhai apu please plz pls do you have any there left still now take order want buy lagbe nibo nebo
-kinbo korbo korte chai dam daam rong r one show me give tell about of in for and or with""".split())
+kinbo korbo korte chai dam daam rong r one show me give tell about of in for and or with ar aro onno kono other
+colore colorer koyta stock stocke ee e te achee nile tk taka rakben rakhben porbe total mani mane fixed bargain ase""".split())
 
 
 def bare_question(text):
@@ -501,6 +502,9 @@ def info_reply(found, state, bangla):
 
 def only_customer_details(message):
     """True when the message just shares name/phone/address (no product question)."""
+    from backend.order_tracking import ORDER_WORD
+    if ORDER_WORD.search(message or "") and not PHONE.search(_norm(message)):
+        return {}  # "Ami order ta cancle korte chi" is about an order, not a name
     found = customer_details(message)
     if not found:
         return {}

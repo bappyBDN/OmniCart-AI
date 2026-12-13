@@ -76,11 +76,24 @@ class NormalizedQuery:
     locale: str
 
 
+# Whole phrases first (Banglish customers ask delivery time without the word "delivery").
+PHRASES = (
+    (re.compile(r"\bhate (?:paya|pawa|paoa) jabe\b|\bhate pabo\b|\bhate paw\w*\b|\bhate ashbe\b"), "delivery time"),
+    (re.compile(r"\b(?:koy|koto|koi) ?din(?: er)?(?: modd?h?e| moddhe| lagbe| lage)?\b"), "how many days delivery"),
+    (re.compile(r"\bfixed (?:price|dam)\b|\bek ?dam\b|\bdam (?:kom|komano|komabe)\w*\b|\blast price\b"), "fixed price bargain"),
+)
+BANGLISH_EXTRA_MARKERS = {"mani", "mane", "rakben", "rakhben", "nile", "kinte", "chi", "achee", "modde", "moddhe",
+                          "koyta", "koy", "cancle", "korbo", "hobe", "paya", "pabo", "lagbe", "kono", "colore"}
+
+
 def normalize_query(value):
     original = unicodedata.normalize("NFKC", value)
     lowered = original.casefold().translate(str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789"))
     words = set(re.findall(r"[a-z]+", lowered))
-    locale = "bn" if re.search(r"[\u0980-\u09ff]", lowered) else "bn-Latn" if words & STRONG_MARKERS else "en"
+    locale = "bn" if re.search(r"[\u0980-\u09ff]", lowered) else "bn-Latn" if words & (STRONG_MARKERS | BANGLISH_EXTRA_MARKERS) else "en"
+    if locale == "bn-Latn":
+        for pattern, meaning in PHRASES:
+            lowered = pattern.sub(meaning, lowered)
     # Replace complete words, never substrings (e.g. 'dam' must not alter 'damaged').
     result = re.sub(r"\b[a-z]+\b", lambda m: BANGLISH.get(m[0], m[0]) if locale == "bn-Latn" else m[0], lowered)
     return NormalizedQuery(original, " ".join(result.split()), locale)

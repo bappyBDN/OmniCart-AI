@@ -6,6 +6,7 @@ from collections import defaultdict
 from sqlalchemy import text
 
 from backend.config import ROOT
+from backend.catalog_state import customer_text
 from backend.records import CatalogEntry, PolicySource, ProductAlias, ProductImage
 from models import Policy, Product, Shop
 
@@ -72,21 +73,23 @@ def import_image_products(db, shop_id, catalog, export, archive_missing=False):
             db.add(row)
         row.name = source["name"]["en"]
         row.category = source["category"]["code"]
-        row.description = "\n".join(source["description"].values()) + "\n" + "\n".join(source["notes"].values())
+        # Customer-facing text only: merchant notes and caption disclaimers stay in the catalogue payload.
+        row.description = customer_text("\n".join(source["description"].values()))
         row.status = "Needs confirmation" if row.stock_count is None else "In Stock" if row.stock_count > 0 else "Out of Stock"
         db.flush()
         entry = db.get(CatalogEntry, (shop_id, product_id))
         if not entry:
             entry = CatalogEntry(product_id=product_id, shop_id=shop_id, currency=source["currency"] or catalog["currency"])
             db.add(entry)
-        entry.active, entry.payload, entry.documents = True, source, docs[product_id]
+        entry.active, entry.payload = True, source
+        entry.documents = [{**doc, "text": customer_text(doc["text"])} for doc in docs[product_id]]
         image = db.get(ProductImage, (shop_id, product_id))
         if not image:
             image = ProductImage(product_id=product_id, shop_id=shop_id)
             db.add(image)
         primary = next(i for i in source["images"] if i.get("is_primary"))
         image.image_url = "/api/catalog-media/" + primary["path"].rsplit("/", 1)[-1]
-        image.alt_text = source["name"]["en"] + " — image observation; merchant verification required"
+        image.alt_text = source["name"]["en"]
         existing = {a.alias for a in db.query(ProductAlias).filter_by(product_id=product_id, shop_id=shop_id)}
         aliases = [(locale, alias) for locale, values in source["search_aliases"].items() for alias in values]
         aliases += [("en", image["path"].rsplit("/", 1)[-1]) for image in source["images"]]

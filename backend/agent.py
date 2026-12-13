@@ -22,7 +22,7 @@ from backend import sentiment as mood
 from backend.commerce import escalate, get_customer, prepare_order, profile_dict, quote_product, save_profile
 from backend.catalog import (browse_catalog, catalog_summary, is_catalog_browse_question, is_catalog_count_question,
                              suggest_alternatives)
-from backend.catalog_state import amount, money_text
+from backend.catalog_state import amount, localized_description, money_text
 from backend.database_search import aggregate_question
 from backend.chat_memory import RECENT_MESSAGES, history_product_sources
 from backend.database import transaction
@@ -36,7 +36,7 @@ from backend.prompts import MISSING_INFO_BN, MISSING_INFO_EN, PROMPT_VERSION, SA
 from backend.language import is_bangla, normalize_query
 from backend.llm import chat_model
 from backend.mcp_client import get_gateway
-from backend.order_tracking import is_tracking_request, track as track_order
+from backend.order_tracking import cancel as cancel_order, is_cancel_request, is_tracking_request, track as track_order
 from backend.records import ConversationControl
 from backend.retrieval import TYPE_GROUPS, expand, tokens
 from backend.support import open_case
@@ -384,6 +384,24 @@ def focused_conversation(state, product, shop_id, customer_id):
     intent = state.get("intent")
     price = data.get("effective_price")
     price_text = None if price is None else f"{amount(price)}"
+    raw = state["query"].casefold()
+    asked_qty = named_quantity(state["query"])
+    if (asked_qty and asked_qty > 1 and price is not None and data.get("currency") == "BDT" and intent != "purchase"
+            and re.search(r"\b(?:koto|dam|price|cost|total|tk|taka|porbe|pore|rakben|rakhben|nile|how much)\b|কত|দাম|টাকা|পড়বে|রাখবেন|নিলে", raw)):
+        # "2 ta nile koto tk rakben" -> the total for that many, at our fixed price.
+        bargaining = re.search(r"\b(?:rakben|rakhben|kom\w*|discount|fixed|last price|less)\b|কম|ছাড়|রাখবেন|ফিক্সড", raw)
+        total = amount(price * asked_qty)
+        stock = data.get("stock_count")
+        short = stock is not None and asked_qty > stock
+        if bangla:
+            lead = "জি, আমাদের সব পণ্যই একদাম (Fixed Price) 😊 " if bargaining else "জি 😊 "
+            answer = (f"{lead}{name} {asked_qty}টি নিলে মোট **৳{total}** (প্রতিটি ৳{price_text})।"
+                      + (f" তবে এখন স্টকে {stock}টি আছে।" if short else " নিতে চাইলে বলুন, এখনই অর্ডার করে দিচ্ছি!"))
+        else:
+            lead = "All our prices are fixed 😊 " if bargaining else ""
+            answer = (f"{lead}{asked_qty} × {name} comes to **৳{total}** (৳{price_text} each)."
+                      + (f" Right now we have {stock} in stock." if short else " Want me to place the order?"))
+        return reply(answer)
     if intent == "currency":
         if price is None or not data.get("currency"):
             return reply((f"{name}-এর দাম এখনও বিক্রেতার নিশ্চিত করা হয়নি, তাই দাম বলতে পারব না।"
@@ -449,14 +467,14 @@ def focused_conversation(state, product, shop_id, customer_id):
                   f"Your draft for **{quantity} × {name}** is ready: **৳{amount(result['total_price'])}** in merchandise. Review the phone and delivery address in the checkout review, then press **Confirm order**. Nothing is ordered or deducted from stock until confirmation; delivery/payment fees are not included.")
         return reply(answer, drafts=[result], tool_facts=[{"tool": "process_order_tool", "result": result}])
     if intent == "purpose" and str(data.get("category", "")).casefold() == "health":
-        description = data.get("description") or ("বিস্তারিত বিবরণ নেই" if bangla else "No detailed description is listed")
+        description = localized_description(data.get("description"), bangla) or ("বিস্তারিত বিবরণ নেই" if bangla else "No detailed description is listed")
         answer = (f"আপনি **{name}** কেন খাবেন, সেটি জানতে চাইছেন। ক্যাটালগে এর বর্ণনা: **{description}**। তবে শুধু এই তথ্য থেকে আপনার এটি খাওয়া দরকার কি না, উপকার, নিরাপত্তা বা ডোজ নিশ্চিত করা যায় না। ব্যক্তিগত পরামর্শের জন্য চিকিৎসক বা পুষ্টিবিদের সঙ্গে কথা বলুন। আপনি কি পণ্যটির উপাদান জানতে চান, নাকি আপনার জন্য প্রয়োজন কি না জানতে চাইছেন?" if bangla else
                   f"You're asking whether you should take **{name}**. The catalogue describes it as **{description}**. That alone doesn't establish whether you need it, its benefits, safety or dosage. A qualified clinician or dietitian can advise on personal suitability. Are you asking about its ingredients or whether you personally need it?")
         return reply(answer)
     text = normalize_query(state["query"]).text
     asked_colours = [c for c in COLOUR_WORDS if re.search(rf"\b{c}\b", text)]
     asks_more = re.search(r"\b(?:price|cost|stock|sizes?|how much)\b|দাম|স্টক|সাইজ", text)
-    if state.get("previous_sources") and not asks_more and (asked_colours or re.search(r"\bcolou?rs?\b|\bflavou?rs?\b|রঙ|ফ্লেভার", text)):
+    if state.get("previous_sources") and not asks_more and (asked_colours or re.search(r"\bcolou?r\w*|\bflavou?r\w*|\brong\b|রঙ|ফ্লেভার", text)):
         colors = ", ".join(map(str, data.get("colors") or []))
         if colors:
             label = "ভ্যারিয়েন্ট" if str(data.get("category", "")).casefold() in ("health", "grocery") else "রঙ"
@@ -468,6 +486,11 @@ def focused_conversation(state, product, shop_id, customer_id):
             if wanted:
                 return reply(f"দুঃখিত, **{name}** {wanted} {label}ে নেই। এখন পাওয়া যাচ্ছে: **{colors}**।" if bangla else
                              f"Sorry, **{name}** doesn't come in {wanted}. It's available in **{colors}**.")
+            if len(available) == 1:
+                stock = data.get("stock_count")
+                in_stock = (f" (স্টকে {stock}টি আছে)" if bangla else f" ({stock} in stock)") if stock else ""
+                return reply(f"জি, **{name}** এখন শুধু **{available[0]}** {label}ে পাওয়া যাচ্ছে{in_stock} 😊" if bangla else
+                             f"**{name}** comes in **{available[0]}** only right now{in_stock} 😊")
             return reply(f"**{name}** পাওয়া যাচ্ছে **{colors}** {label}ে।" if bangla else f"**{name}** comes in **{colors}**.")
     if re.search(r"\b(?:images?|photos?|pictures?)\b|ছবি", text):
         return reply(f"অবশ্যই—**{name}**।" if bangla else f"Here's **{name}**.", show_images=True)
@@ -490,6 +513,9 @@ def focused_conversation(state, product, shop_id, customer_id):
                                ("দাম নিশ্চিত করা প্রয়োজন।" if bangla else "Price needs merchant confirmation."))
             return reply(f"**{name}** — " + " ".join(details))
     return None
+
+
+FIXED_PRICE = re.compile(r"\bfixe?d\b|\bfix (?:dam|price|rate)\b|\bek ?dam\b|\blast price\b|\bdamdami\b|একদাম|এক দাম|ফিক্সড|ফিক্সড প্রাইস", re.I)
 
 
 def product_source(shop_id, product_id):
@@ -638,7 +664,7 @@ def handoff_trigger(query):
         return "customer_request"
     if re.search(r"this is a scam|you are useless|not helping|very angry|বারবার.*সমস্যা|প্রতার|খুব.*রাগ|বাজে.*সার্ভিস", text):
         return "customer_distress"
-    if re.search(r"delete my (?:account|data)|legal action|chargeback|payment dispute|(?:my )?payment (?:has )?failed|charged twice|paid but|money deducted|wrong item|missing item|cancel my order|modify my order|আইনি|আমার.*অর্ডার.*বাতিল|আমার.*ডাটা.*মুছে|টাকা.*কেটে.*অর্ডার", text):
+    if re.search(r"delete my (?:account|data)|legal action|chargeback|payment dispute|(?:my )?payment (?:has )?failed|charged twice|paid but|money deducted|wrong item|missing item|modify my order|আইনি|আমার.*ডাটা.*মুছে|টাকা.*কেটে.*অর্ডার", text):
         return "authority_exceeded"
     if re.search(r"refund (?:not|never|still not) (?:received|processed|arrived)|where is my refund|dispute|disputed|"
                  r"double charged|overcharged|রিফান্ড.*পাইনি", text):
@@ -715,6 +741,7 @@ def route_node(state, config: RunnableConfig = None):
     support = any(word in text for word in ["policy", "policies", "faq", "care instructions", "refund", "return", "shipping", "delivery", "payment", "warranty", "cancel", "exchange", "support", "human", "পলিসি", "নিয়ম", "নীতি", "অভিযোগ", "প্রতিনিধি"])
     route = "human" if trigger else "vision" if state.get("image") else "orders" if (
         re.search(r"my orders|order status|track.*order|ORD[_-]\d+", text, re.I) or is_tracking_request(state["query"])
+        or is_cancel_request(state["query"])
     ) else "support" if support else "shopping"
     sub_agent = {
         "vision": "visual_agent", "human": "support_agent", "support": "support_agent",
@@ -739,6 +766,21 @@ def retrieve_node(state, config: RunnableConfig):
     if state.get("context_reply"):
         return {"sources": [], "answer": state["context_reply"], "model_tier": "rules", "show_images": False,
                 "trace": add_trace(state, "context_resolver", "Answered from session state; no RAG lookup")}
+    if not state.get("image") and FIXED_PRICE.search(query) and not named_quantity(query):
+        # "Mani fixed price?" / "ek dam?" — answer warmly in the customer's language, with the price in focus.
+        bangla = state.get("locale", "en").startswith("bn")
+        focus = product_source(shop_id, state["focus_product_id"]) if state.get("focus_product_id") else None
+        data = (focus or {}).get("data") or {}
+        price = money_text(data["effective_price"], data.get("currency")) if data.get("effective_price") is not None and data.get("currency") else None
+        if bangla:
+            answer = ("জি, আমাদের সব পণ্যই একদাম (Fixed Price) 😊 দাম কমানোর সুযোগ নেই, তবে মানের ব্যাপারে আমরা কোনো আপস করি না।"
+                      + (f" {data['name']}-এর দাম {price}। নিতে চাইলে বলুন, অর্ডার করে দিচ্ছি!" if price else ""))
+        else:
+            answer = ("Yes, all our prices are fixed 😊 We can't lower them, but we never compromise on quality."
+                      + (f" The {data['name']} is {price}. Want me to place the order?" if price else ""))
+        return {"sources": [focus] if focus else [], "answer": answer, "model_tier": "rules", "show_images": False,
+                "focus_product_id": state.get("focus_product_id"),
+                "trace": add_trace(state, "conversation", "Fixed-price answer from shop rule; no model call")}
     if state.get("gate_reply"):
         gate = state.get("gate") or {}
         return {"sources": [], "answer": state["gate_reply"], "model_tier": "rules" if gate.get("source") == "rules" else "small",
@@ -755,7 +797,7 @@ def retrieve_node(state, config: RunnableConfig):
         if rows:
             lines = ["অবশ্যই! স্টকে থাকা কিছু পণ্য দেখুন:" if bangla else "Of course! Here are a few things we have in stock:"]
             for row in rows:
-                detail = (row.get("description") or row.get("category") or "")[:110]
+                detail = (localized_description(row.get("description"), is_bangla(query)) or row.get("category") or "")[:110]
                 price = money_text(row.get("effective_price"), row.get("currency")) if row.get("effective_price") is not None else "price needs confirmation"
                 lines.append(f"- **{row['name']}** — {price}; {detail} [product:{row['product_id']}]")
             lines.append("কোনটি সম্পর্কে জানতে চান?" if bangla else "Which one would you like to know more about?")
@@ -793,6 +835,10 @@ def retrieve_node(state, config: RunnableConfig):
                 "trace": add_trace(state, "tool", "database_search_tool: join-based stock/price totals from SQL")}
     if not state.get("image") and state.get("route") == "orders":
         context = config["configurable"]
+        cancelled = cancel_order(context["customer_id"], shop_id, query, state.get("locale", "en"))
+        if cancelled:
+            return {"answer": cancelled, "sources": [], "model_tier": "rules", "show_images": False,
+                    "trace": add_trace(state, "tool", "cancel_order: customer-scoped cancellation in SQL (stock restored)")}
         tracked = track_order(context["customer_id"], shop_id, query, state.get("locale", "en"))
         if tracked:
             return {"answer": tracked, "sources": [], "model_tier": "rules", "show_images": False,
@@ -1133,6 +1179,36 @@ def extractive_answer(state):
     return "\n\n".join(lines)
 
 
+def basic_facts_answer(state):
+    """Price / stock / colours / sizes of the focused product, when the question asks only
+    those and the database has them. None otherwise (then a person is better)."""
+    from backend.context_engine import POLICY, PRODUCT_QUESTION
+    query = state["query"]
+    if not PRODUCT_QUESTION.search(query) or POLICY.search(query):
+        return None
+    sources = [s for s in state.get("sources", []) if s.get("kind") == "product" and s.get("data")]
+    focus = state.get("focus_product_id")
+    picked = [s for s in sources if s["data"].get("product_id") == focus] or (sources if len(sources) == 1 else [])
+    if not picked:
+        return None
+    data = picked[0]["data"]
+    price, stock = data.get("effective_price"), data.get("stock_count")
+    if price is None or not data.get("currency") or stock is None:
+        return None
+    bangla = state.get("locale", "en").startswith("bn")
+    colors, sizes = ", ".join(map(str, data.get("colors") or [])), ", ".join(map(str, data.get("sizes") or []))
+    name, money = data.get("name"), money_text(price, data.get("currency"))
+    if bangla:
+        head = f"জি, **{name}** পাওয়া যাচ্ছে 😊" if stock > 0 else f"দুঃখিত, **{name}** এখন স্টকে নেই।"
+        parts = [f"দাম {money}"] + ([f"স্টকে {stock}টি আছে"] if stock > 0 else []) + \
+                ([f"রঙ: {colors}"] if colors else []) + ([f"সাইজ: {sizes}"] if sizes else [])
+        return f"{head} " + " · ".join(parts) + "।"
+    head = f"Yes, the **{name}** is available 😊" if stock > 0 else f"Sorry, the **{name}** is out of stock right now."
+    parts = [f"Price {money}"] + ([f"{stock} in stock"] if stock > 0 else []) + \
+            ([f"Colours: {colors}"] if colors else []) + ([f"Sizes: {sizes}"] if sizes else [])
+    return f"{head} " + " · ".join(parts) + "."
+
+
 def localized_product_facts(state):
     """Bengali facts-only rendering when a provider ignores the requested language."""
     sources = [s for s in state.get("sources", []) if s.get("kind") == "product" and s.get("data")]
@@ -1142,7 +1218,7 @@ def localized_product_facts(state):
     for source in sources[:3]:
         data = source["data"]
         name = data.get("name", source["title"])
-        details = [f"**{name}** ({data['product_id']})", str(data.get("description") or "").strip()]
+        details = [f"**{name}** ({data['product_id']})", localized_description(data.get("description"), True)]
         if data.get("effective_price") is not None and data.get("currency"):
             details.append(f"বর্তমান মূল্য **{money_text(data['effective_price'], data['currency'])}**; "
                            f"স্টকে **{data.get('stock_count') if data.get('stock_count') is not None else 'নিশ্চিত নয়'}টি**।")
@@ -1236,6 +1312,10 @@ def ground_node(state):
         allowed = {s["id"] for s in state.get("sources", [])}
         if not checked or not set(checked.source_ids).issubset(allowed):
             raise ValueError("Invalid citations")
+        if getattr(checked, "missing_info", False) and (facts := basic_facts_answer(state)):
+            # The critic said "missing", but the customer asked a basic fact the database has.
+            return {"answer": facts, "usage": checked_usage, "model_tier": state.get("model_tier", "small"),
+                    "trace": add_trace(state, "ground", "Answered basic product facts from SQL instead of escalating")}
         if getattr(checked, "missing_info", False):
             return {"handoff_reason": "missing_information", "usage": checked_usage, "unresolved": True,
                     "trace": add_trace(state, "ground", "Requested fact is not in the database/knowledge base; escalated to a representative")}

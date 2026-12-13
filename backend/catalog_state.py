@@ -1,10 +1,45 @@
 """Publication and commercial-fact invariants shared by catalog consumers."""
+import re
+
 from sqlalchemy import select
 
 from backend.records import CatalogEntry
 from models import Product
 
 CURRENCY_SYMBOLS = {"USD": "$", "BDT": "৳", "EUR": "€", "GBP": "£"}
+
+
+# Sentences written for the merchant by the photo-captioning step ("Blue color does not
+# establish that the fabric is denim", "নীল রং দেখেই কাপড় ডেনিম বলা যায় না") — never for customers.
+_DISCLAIMER = re.compile(
+    r"does not (?:establish|prove|imply)|doesn't (?:establish|prove|imply)|cannot be (?:established|confirmed|determined)|"
+    r"(?:is|are) not (?:established|confirmed|verified|known)|not (?:a )?confirmed|not verified|unverified|unknown|"
+    r"needs? (?:merchant )?confirmation|do not assume|image observation|from the photo|"
+    r"বলা যায় না|নিশ্চিত (?:নয়|না)|নিশ্চিত করা যায় না|নিশ্চয়তা নয়|যাচাই করা হয়নি|"
+    r"bola jay na|nishchit (?:noy|na)|nishchoyota noy|jachai kora hoyni", re.I)
+
+
+def customer_text(text):
+    """Product text with internal caption disclaimers removed (sentence by sentence)."""
+    if not text:
+        return text
+    lines = []
+    for line in str(text).split("\n"):
+        sentences = re.split(r"(?<=[.।!?])\s+", line)
+        kept = " ".join(s for s in sentences if s and not _DISCLAIMER.search(s)).strip()
+        if kept:
+            lines.append(kept)
+    return "\n".join(lines)
+
+
+def localized_description(text, bangla=False):
+    """Photo products keep English, Bangla and Banglish lines together: show one."""
+    lines = [line.strip() for line in str(text or "").split("\n") if line.strip()]
+    if len(lines) < 2:
+        return lines[0] if lines else ""
+    if bangla:
+        return next((line for line in lines if re.search(r"[\u0980-\u09ff]", line)), lines[0])
+    return next((line for line in lines if not re.search(r"[\u0980-\u09ff]", line)), lines[0])
 
 
 def amount(value):

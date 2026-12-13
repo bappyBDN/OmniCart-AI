@@ -14,15 +14,20 @@ def is_catalog_browse_question(value):
     text = normalize_query(value).original.casefold()
     if re.search(r"\d|sku_|[$€£৳]", text) or is_catalog_count_question(value):
         return False
-    subject = re.search(r"\b(?:products?|items?|catalog|catalogue|collection|sell|selling|carry)\b|পণ্য|প্রোডাক্ট|পন্য", text)
-    if not subject:
+    # Chat typing: "achee", "kii", "productt" count as "ache", "ki", "product" — but only
+    # where that turns an unknown word into a known one ("see"/"sell" stay as they are).
+    collapsed = re.sub(r"([a-z])\1+\b", r"\1", text)
+    subject_pattern = (r"\b(?:products?|items?|catalog|catalogue|collection|sell|selling|carry|jinis|jinish)\b|"
+                       r"\bwhat (?:do )?you (?:have|got)\b|\b(?:ki ki|kon kon) (?:ache|ase)\b|"
+                       r"পণ্য|প্রোডাক্ট|পন্য|কী কী আছে|কি কি আছে")
+    if not (re.search(subject_pattern, text) or re.search(subject_pattern, collapsed)):
         return False
     filler = set("hi hello hey ai please can could would will you your yours me us i we our do does are is a an the some any few available have has sell selling carry about tell give show see look list names name product products item items catalog catalogue collection what whats s which of at in store shop for browse introduce introduce me let lets to want like know may today now offer offerings and stock in-stock".split())
     filler.update("apnader apnar apnara tomader ki kii ache ase achhe dekhan dekhao sob kono kichu gula gulo ta jinis "
-                  "bolen bolun naki product".split())
+                  "bolen bolun naki product kon jinish got".split())
     filler.update("আপনার আপনাদের তোমাদের কি কী পণ্য পন্য প্রোডাক্ট আছে দেখান দেখাও কিছু নাম বলুন বলো আমাকে কীভাবে কি কি সব ধরনের পণ্যের সম্পর্কে জানতে চাই".split())
     words = re.findall(r"[a-z]+|[\u0980-\u09ff]+", text)
-    return bool(words) and all(word in filler for word in words)
+    return bool(words) and all(w in filler or re.sub(r"([a-z])\1+$", r"\1", w) in filler for w in words)
 
 
 def browse_catalog(shop_id, limit=5):

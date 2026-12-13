@@ -84,6 +84,7 @@ def alert_payload(case, customer_id, context):
 
 def alert_text(payload):
     lines = [f"🚨 Escalation #{payload['case_id']} ({payload['priority']})" if payload.get("type") == "escalation"
+             else f"❌ Order cancelled by customer {payload.get('order_code', '')}" if payload.get("type") == "order_cancelled"
              else f"🛒 New order {payload.get('order_code', '')}",
              f"Customer: {payload.get('customer_id')} via {payload.get('channel', 'web')}"]
     if payload.get("type") == "escalation":
@@ -98,7 +99,9 @@ def alert_text(payload):
         lines.append("Last message: " + payload.get("last_message", ""))
     else:
         lines += [f"{payload.get('quantity')} × {payload.get('product_name')} {payload.get('variant_label', '')}".rstrip(),
-                  f"Total: ৳{amount(payload.get('total_price', 0))}",
+                  f"Subtotal: ৳{amount(payload.get('total_price', 0))}"
+                  + (f" · Delivery: ৳{amount(payload['delivery_charge'])} · Grand total: ৳{amount(payload['grand_total'])}"
+                     if payload.get("grand_total") is not None else " (delivery charge to confirm)"),
                   f"Name: {payload.get('customer_name')} · Phone: {payload.get('phone')}",
                   f"Address: {payload.get('address')}"]
     return "\n".join(lines)

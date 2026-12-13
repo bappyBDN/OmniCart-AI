@@ -351,7 +351,7 @@ def test_full_messenger_order_flow_creates_order_and_decrements_stock(store, mon
     deliver('o9', '✅ Confirm Order', postback='ORDER_CONFIRM')
     receipt = outbox.last[1]
     assert receipt.startswith('Thank you, Amina!') and 'Your order is confirmed.' in receipt
-    assert 'Your order ID is ORD-1001.' in receipt and 'Total: ৳39.98' in receipt
+    assert 'Your order ID is ORD-1001.' in receipt and 'Merchandise total: ৳39.98' in receipt
     assert stock() == before - 2
     with transaction() as db:
         order = db.query(Order).one()

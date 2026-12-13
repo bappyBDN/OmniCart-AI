@@ -33,7 +33,7 @@ from langchain_core.documents import Document
 from sqlalchemy import String, case, cast, func, or_
 
 from backend.config import settings
-from backend.catalog_state import active_product, orderable
+from backend.catalog_state import active_product, customer_text, orderable
 from backend.database import transaction
 from backend.language import normalize_query
 from backend.media import product_image_url
@@ -292,7 +292,7 @@ def product_dict(product) -> dict:
         "product_id": product.product_id, "name": product.name, "category": product.category,
         "price": price, "discounted_price": discount, "effective_price": effective,
         "stock_count": product.stock_count, "status": "Needs confirmation" if product.stock_count is None else "Out of Stock" if product.stock_count <= 0 else "In Stock",
-        "colors": product.colors or [], "sizes": product.sizes or [], "description": product.description or "",
+        "colors": product.colors or [], "sizes": product.sizes or [], "description": customer_text(product.description or ""),
         "image_url": product_image_url(product.product_id),
         "currency": entry.currency if entry else "BDT", "active": entry.active if entry else True,
         "localized": payload.get("name", {}), "review": payload.get("review", {}),
@@ -421,7 +421,7 @@ class HybridRetriever:
                 " ".join(product.colors or []), " ".join(product.sizes or []),
                 alias_text, product.description or "",
             ]))
-            sections = [doc["text"] for doc in (product.catalog_entry.documents or [])] if product.catalog_entry else []
+            sections = [customer_text(doc["text"]) for doc in (product.catalog_entry.documents or [])] if product.catalog_entry else []
             embedding_text = " ".join(filter(None, [base_text, *sections]))
             documents.append(Document(
                 page_content=json.dumps(data, ensure_ascii=False),

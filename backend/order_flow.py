@@ -22,6 +22,7 @@ from backend.catalog_state import active_product, orderable
 from backend.conversation import purchase_request, stated_name
 from backend.conversation_state import get_state, set_order_state
 from backend.database import transaction
+from backend.config import settings
 from backend.records import OrderDetail
 from backend.retrieval import SIZE_WORDS, product_dict
 from backend.catalog_state import amount
@@ -207,21 +208,41 @@ def _ask(state, product, profile, locale):
     return _summary(state, product, locale)
 
 
+def _delivery(state, subtotal):
+    """Delivery charge for the order's address, from the shop's shipping policy (or None)."""
+    from backend import delivery
+    shop_id = state.get("shop_id") or settings.shop_id
+    return delivery.quote(shop_id, state.get("address"), subtotal)
+
+
+def delivery_lines(quote, subtotal, bn):
+    """Subtotal / delivery / grand total lines, or the honest "team will confirm" note."""
+    if not quote:
+        return [f"মোট (পণ্যের দাম): {_money(subtotal)}", "(ঠিকানা অনুযায়ী ডেলিভারি চার্জ আমাদের টিম জানিয়ে দেবে।)"] if bn else \
+               [f"Merchandise total: {_money(subtotal)}", "(Our team will confirm the delivery charge for your address.)"]
+    where = ("ঢাকার ভিতরে" if quote["zone"] == "inside" else "ঢাকার বাইরে") if bn else \
+            ("inside Dhaka" if quote["zone"] == "inside" else "outside Dhaka")
+    charge = ("ফ্রি 🎉" if bn else "Free 🎉") if quote["free"] else _money(quote["charge"])
+    if bn:
+        return [f"পণ্যের দাম: {_money(subtotal)}", f"ডেলিভারি চার্জ ({where}): {charge}", f"সর্বমোট: {_money(quote['total'])}"]
+    return [f"Subtotal: {_money(subtotal)}", f"Delivery ({where}): {charge}", f"Grand total: {_money(quote['total'])}"]
+
+
 def _summary(state, product, locale):
     bn = _bn(locale)
     qty, unit = state["quantity"], product["effective_price"]
     variant = _variant_label(state)
+    subtotal = unit * qty
+    totals = delivery_lines(_delivery(state, subtotal), subtotal, bn)
     if bn:
         lines = ["অর্ডারটা একবার মিলিয়ে নিন 👇", f"🛍 {product['name']}" + (f" ({variant})" if variant else ""),
-                 f"পরিমাণ: {qty} × {_money(unit)} = {_money(unit * qty)}", f"নাম: {state['name']}",
+                 f"পরিমাণ: {qty} × {_money(unit)} = {_money(subtotal)}", *totals, f"নাম: {state['name']}",
                  f"ফোন: {state['phone']}", f"ঠিকানা: {state['address']}",
-                 "(এটি পণ্যের মোট দাম; ডেলিভারি চার্জ থাকলে আমাদের টিম জানিয়ে দেবে।)",
                  "সব ঠিক থাকলে “কনফার্ম” লিখুন, কিছু বদলাতে চাইলে “পরিবর্তন” লিখুন।"]
     else:
         lines = ["Here's your order summary — please check it 👇", f"🛍 {product['name']}" + (f" ({variant})" if variant else ""),
-                 f"Qty: {qty} × {_money(unit)} = {_money(unit * qty)}", f"Name: {state['name']}",
+                 f"Qty: {qty} × {_money(unit)} = {_money(subtotal)}", *totals, f"Name: {state['name']}",
                  f"Phone: {state['phone']}", f"Deliver to: {state['address']}",
-                 "(Merchandise total; our team will confirm any delivery charge.)",
                  "If everything looks right, just reply \"Confirm\" — or \"Change\" to edit your details."]
     replies = [_qr("✅ Confirm Order" if not bn else "✅ কনফার্ম", "ORDER_CONFIRM"),
                _qr("✏️ Change details" if not bn else "✏️ পরিবর্তন", "ORDER_EDIT"),
@@ -274,7 +295,7 @@ def start(customer_id, shop_id, product_id, text="", locale="en", quantity=None,
                              f"Sorry, the {product['name']} is sold out right now. Want me to suggest something similar?",
                              [], product_id, done=True)
         now = datetime.utcnow().isoformat()
-        state = {"product_id": product_id, "started_at": now, "updated_at": now, "locale": locale, "channel": channel,
+        state = {"product_id": product_id, "shop_id": shop_id, "started_at": now, "updated_at": now, "locale": locale, "channel": channel,
                  "size": _match_option(text, product.get("sizes") or []),
                  "color": _match_option(text, product.get("colors") or [])}
         named = quantity or _quantity_in_order_text(text)
@@ -324,7 +345,8 @@ def handle(customer_id, shop_id, text, payload=None, focus_product_id=None, loca
         return None
     locale = state.get("locale", locale)
     bn = _bn(locale)
-    if payload == "ORDER_CANCEL" or CANCEL.match(text or ""):
+    from backend.order_tracking import is_cancel_request
+    if payload == "ORDER_CANCEL" or CANCEL.match(text or "") or is_cancel_request(text or ""):
         with transaction() as db:
             set_order_state(db, customer_id, shop_id, {})
         return FlowReply("ঠিক আছে, অর্ডারটা বাতিল করে দিলাম 🙂 আর কিছু দেখাতে পারি?" if bn else
@@ -476,16 +498,21 @@ def _place(customer_id, shop_id, state, locale):
 
     code = order_code(receipt["order_id"])
     variant = {k: state[k] for k in ("size", "color") if state.get(k)}
+    subtotal = float(receipt["total_price"])
+    quote = _delivery(state, subtotal)
+    totals = delivery_lines(quote, subtotal, bn)
     with transaction() as db:
         channel = state.get("channel") or "messenger"
         db.add(OrderDetail(order_id=receipt["order_id"], shop_id=shop_id, order_code=code, channel=channel,
-                           variant=variant, customer_name=state["name"], phone=state["phone"],
+                           variant={**variant, **({"delivery_charge": quote["charge"], "grand_total": quote["total"]} if quote else {})},
+                           customer_name=state["name"], phone=state["phone"],
                            delivery_address=state["address"]))
         set_order_state(db, customer_id, shop_id, {})
         escalation.enqueue_alerts(db, f"order:{receipt['order_id']}", {
             "type": "order", "order_code": code, "customer_id": customer_id, "channel": channel,
             "product_name": receipt["product_name"], "quantity": receipt["quantity"],
             "variant_label": f"({_variant_label(state)})" if variant else "", "total_price": receipt["total_price"],
+            "delivery_charge": quote["charge"] if quote else None, "grand_total": quote["total"] if quote else None,
             "customer_name": state["name"], "phone": state["phone"], "address": state["address"]})
     variant_text = f" ({_variant_label(state)})" if variant else ""
     first = state["name"].split()[0] if state.get("name") else ""
@@ -493,14 +520,14 @@ def _place(customer_id, shop_id, state, locale):
         text = (f"ধন্যবাদ{', ' + first if first else ''}! 🎉 আপনার অর্ডারটি সফলভাবে কনফার্ম হয়েছে।\n"
                 f"আপনার অর্ডার আইডি: {code}\n\n"
                 f"🛍 {receipt['quantity']} × {receipt['product_name']}{variant_text}\n"
-                f"মোট: {_money(receipt['total_price'])} (ডেলিভারি চার্জ থাকলে আমাদের টিম জানিয়ে দেবে)\n"
+                + "\n".join(totals) + "\n"
                 f"📍 {state['address']}\n📞 {state['phone']}\n\n"
                 f"অর্ডারের খবর জানতে যেকোনো সময় “track {code}” লিখুন। আমাদের সাথে কেনাকাটার জন্য আবারও ধন্যবাদ! 😊")
     else:
         text = (f"Thank you{', ' + first if first else ''}! 🎉 Your order is confirmed.\n"
                 f"Your order ID is {code}.\n\n"
                 f"🛍 {receipt['quantity']} × {receipt['product_name']}{variant_text}\n"
-                f"Total: {_money(receipt['total_price'])} (our team will confirm any delivery charge)\n"
+                + "\n".join(totals) + "\n"
                 f"📍 {state['address']}\n📞 {state['phone']}\n\n"
                 f"Just say \"track {code}\" anytime to check on it. Thanks so much for shopping with us! 😊")
     return FlowReply(text, [], pid, done=True, order={**receipt, "order_code": code, "variant": variant,

@@ -125,7 +125,7 @@ def purchase_request(query):
     text = normalize_query(query).text
     # "don't order", "অর্ডার করবেন না", "order korben na" are refusals, not intents.
     if purpose_question(query) or re.search(
-        r"\b(?:don't|do\s+not|not\s+ready|cancel|cancellation|refund|return|exchange|track|status)\b|"
+        r"\b(?:don't|do\s+not|not\s+ready|cancel\w*|cancle\w*|cansel\w*|batil|refund|return|exchange|track|status|on the way)\b|"
         r"\bhow\s+(?:do|can|to)\b|\b(?:which|kon)\s+size\b|\bsize\s+(?:kon|ki)\b|কোন\s*সাইজ|বাতিল|রিফান্ড|ফেরত|কিনব\s*না|নেব\s*না|চাই\s*না|"
         r"অর্ডার\s*\S*\s*না|order\s+(?:kor|korbo|korben|koro|dibo|diben|di|de|deo|na)\w*\s+na\b", text):
         return False

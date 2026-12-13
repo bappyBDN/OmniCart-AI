@@ -125,6 +125,10 @@ def flow_for_text(customer_id, shop_id, text, channel, postback=None):
     Shared by Messenger and the website chat so both take orders the same way."""
     if _bypass_flow(text):
         return None
+    from backend.order_tracking import is_cancel_request, is_tracking_request
+    if not postback and not order_flow.active_state(customer_id, shop_id) and (
+            is_cancel_request(text or "") or is_tracking_request(text or "")):
+        return None  # an existing order: the agent's cancel/track tools answer
     focus = None
     if not postback and purchase_request(text or "") and not order_flow.active_state(customer_id, shop_id):
         focus = current_focus(customer_id, shop_id, text)

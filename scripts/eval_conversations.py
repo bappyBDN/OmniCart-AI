@@ -71,6 +71,16 @@ SCENARIOS = [
     ("ctx_size_then_order", ["Premium Cotton T-Shirt L size ache?", "navy blue ta nibo", "order korbo"]),
     ("ctx_info", ["amar nam Rahim, number 01712345678", "Yoga Mat er dam koto?", "eta lagbe", "1 ta",
                   "House 12, Road 5, Mirpur, Dhaka", "confirm"]),
+    # Real customer failures (live chats): general questions, cancel/track, memory, bargaining, totals.
+    ("real_catalog", ["Ki ki product achee?"]),
+    ("real_delivery_time", ["Koy din er modde delivery pabo?", "Any product koy din er modde hate paya jabe"]),
+    ("real_cancel", ["Premium Cotton T-Shirt nite chai", "M", "Black", "1 ta", "Rahim Uddin", "01712345678",
+                     "House 5, Road 2, Mirpur, Dhaka", "confirm", "Amar koyta oder on the way te ache?",
+                     "Ami order ta cancle korte chi"]),
+    ("real_cancel_id", ["ORD-1019 cancle korte chi"]),
+    ("real_img_memory", ["Muted Blue Motif Button-Front Shirt ache?", "Ar kono colore ache?", "Koyta ache stock ee"]),
+    ("real_bargain", ["Premium Cotton T-Shirt er dam koto?", "2 ta nile koto tk rakben", "Mani fixed price?"]),
+    ("real_total", ["Yoga Mat er dam koto?", "Ami 2 ta kinte chi", "Karim", "01812345678", "Q2, road, md, dhaka"]),
     ("gate_social", ["👍", "ok", "Tumi ki robot naki manush?"]),
     ("gate_off_topic", ["ajker abhawa kemon?", "write python code for me", "winter jacket for cold weather?"]),
     ("gate_admin", ["admin k den"]),
@@ -143,6 +153,14 @@ def main():
         parsed, errors = data_import.parse_files(data_import.bundled_files())
         assert not errors, errors
         data_import.apply_import(settings.shop_id, None, parsed, "evaluation seed")
+        # A merchant has priced one photo product (like the live shop): IMG_008, ৳1,299, 8 in stock.
+        from backend.database import transaction
+        from backend.records import CatalogEntry
+        from models import Product
+        with transaction() as db:
+            shirt = db.get(Product, (settings.shop_id, "IMG_008"))
+            shirt.price, shirt.stock_count, shirt.colors, shirt.status = 1299, 8, ["Muted Blue"], "In Stock"
+            db.get(CatalogEntry, (settings.shop_id, "IMG_008")).currency = "BDT"
 
         report, started = [], time.monotonic()
         with TestClient(app) as client:

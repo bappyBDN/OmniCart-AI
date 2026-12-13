@@ -94,3 +94,68 @@ def test_container_start_rejects_invalid_port(monkeypatch, port):
     monkeypatch.setenv("PORT", port)
     with pytest.raises(SystemExit, match="PORT must be"):
         serve.main()
+
+
+def _dockerignore_included(path, rules):
+    """Docker semantics: last matching rule wins; a rule also covers children."""
+    import re as _re
+
+    def regex(pattern):
+        out, i = "", 0
+        while i < len(pattern):
+            if pattern.startswith("**", i):
+                out, i = out + ".*", i + 2
+                if pattern.startswith("/", i):
+                    out, i = out + "/?", i + 1
+            elif pattern[i] == "*":
+                out, i = out + "[^/]*", i + 1
+            elif pattern[i] == "?":
+                out, i = out + "[^/]", i + 1
+            else:
+                out, i = out + _re.escape(pattern[i]), i + 1
+        return _re.compile(out + r"\Z")
+
+    parts = path.split("/")
+    candidates = ["/".join(parts[:n]) for n in range(1, len(parts) + 1)]
+    included = True
+    for negate, pattern in rules:
+        if any(regex(pattern).match(candidate) for candidate in candidates):
+            included = negate
+    return included
+
+
+def test_every_dockerfile_copy_source_is_sent_to_the_builder():
+    """A COPY of a path excluded by .dockerignore fails the deploy ("not found")."""
+    import glob
+    import json as _json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    rules = []
+    for line in (root / ".dockerignore").read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            negate = line.startswith("!")
+            rules.append((negate, line.lstrip("!").strip("/")))
+    sources = []
+    for line in (root / "Dockerfile").read_text(encoding="utf-8").splitlines():
+        if not line.startswith("COPY ") or "--from=" in line:
+            continue
+        args = line[5:].strip()
+        args = _json.loads(args) if args.startswith("[") else args.split()
+        sources += args[:-1]
+    assert sources
+    missing = []
+    for source in sources:
+        source = source.rstrip("/")
+        if source in ("package.json", "package-lock.json") or not (glob.glob(str(root / source)) or (root / "frontend" / source).exists()):
+            source = "frontend/" + source  # first stage runs in /build/frontend
+        matches = [Path(p) for p in glob.glob(str(root / source))]
+        files = [p for m in matches for p in ([m] if m.is_file() else m.rglob("*")) if p.is_file()]
+        files = [f.relative_to(root).as_posix() for f in files if "__pycache__" not in f.parts and "node_modules" not in f.parts]
+        if not any(_dockerignore_included(f, rules) for f in files):
+            missing.append(source)
+    assert not missing, f".dockerignore excludes Dockerfile COPY sources: {missing}"
+    # Secrets must never reach the builder.
+    for secret in (".env", "env", "backend/.env"):
+        assert not _dockerignore_included(secret, rules)

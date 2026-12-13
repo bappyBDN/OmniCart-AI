@@ -6,6 +6,9 @@
 !backend/
 !backend/**
 !models.py
+!alembic.ini
+!migrations/
+!migrations/**
 !Data/
 !Data/products.json
 !Data/policies.json

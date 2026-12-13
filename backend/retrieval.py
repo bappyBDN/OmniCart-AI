@@ -295,7 +295,9 @@ def product_dict(product) -> dict:
         "colors": product.colors or [], "sizes": product.sizes or [], "description": customer_text(product.description or ""),
         "image_url": product_image_url(product.product_id),
         "currency": entry.currency if entry else "BDT", "active": entry.active if entry else True,
-        "localized": payload.get("name", {}), "review": payload.get("review", {}),
+        "localized": payload.get("name", {}) or {locale: fields["name"]
+                      for locale, fields in payload.get("multilingual", {}).items()},
+        "multilingual": payload.get("multilingual", {}), "review": payload.get("review", {}),
         "observed_colors": payload.get("visual_attributes", {}).get("observed_colors", []),
         "gallery": ["/api/catalog-media/" + image["path"].rsplit("/", 1)[-1] for image in payload.get("images", [])],
         "publication_status": "draft_requires_merchant_verification" if entry else "legacy",
@@ -431,7 +433,7 @@ class HybridRetriever:
                     "embedding_chunks": [base_text] + [f"{product.name}: {text}" for text in sections],
                     "keywords": f"{product.product_id} {product.name} {product.name} {product.category} "
                                 f"{' '.join(product.colors or [])} {' '.join(product.sizes or [])} {alias_text} "
-                                f"{product.description or ''}",
+                                f"{product.description or ''} {' '.join(sections)}",
                 },
             ))
         return documents
@@ -444,7 +446,16 @@ class HybridRetriever:
             source = localized.get(policy.policy_id)
             text = policy.policy_text
             if source:
-                text += "\n" + "\n".join(source.translations.values())
+                # SQL is authoritative. Do not repeat old answers after a policy edit.
+                current = hashlib.sha256(policy.policy_text.encode()).hexdigest() == source.source_hash
+                for locale, translation in source.translations.items():
+                    if current and locale != "en":
+                        text += "\n" + translation
+                    else:
+                        # Legacy FAQ blocks repeated the answer on the next line.
+                        # Retain only each question, never that copied answer.
+                        text += "\n" + "\n".join(part.split("\n", 1)[0]
+                                                  for part in translation.split("\nFAQ: ")[1:])
             for index, chunk in enumerate(split_policy(text)):
                 embedding_text = f"{policy.policy_type} {policy.policy_type} {chunk}"
                 documents.append(Document(

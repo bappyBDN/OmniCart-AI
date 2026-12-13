@@ -6,6 +6,24 @@ can use it.
 
 ## What can be uploaded
 
+Product rows support an optional `import_mode`:
+
+- `upsert` (default): update the standard product fields, preserving any existing inactive publication state.
+- `draft`: create an unpublished product, excluded from customer catalog and retrieval. Re-uploading the same draft is safe; an ID belonging to an existing non-draft product is rejected.
+- `enrich`: update only name, category and description for an existing SKU. Prices, stock, sizes, colors and publication state are preserved. Missing SKUs are rejected.
+
+Use `draft` for external example clothing, with unconfirmed price and stock set to `null` and sizes/colors left empty. Product uploads never reactivate archived entries. Prices must be finite and nonnegative; stock must be a nonnegative whole number or `null`.
+
+### Multilingual clothing examples
+
+`Data/clothing_drafts.json` contains six unpublished examples sourced from Fake Store API demonstration records. Upload this file separately through Data upload; it is intentionally not in the automatic bundled import. Preview with the existing `dry_run` option before applying. Repeat uploads use the same stable draft IDs.
+
+Each row has `multilingual.en`, `.bn` and `.banglish`, each containing `name`, `description`, `details` and `use_case`. These fields are retained in catalog metadata and replace only importer-managed language sections on repeat upload. For active products, the sections join both lexical keywords and embedding chunks; drafts remain excluded. Descriptive `enrich` uploads may use the same structure.
+
+`image_references` contains external HTTPS links, not downloaded or published shop images. `provenance` records source URL, retrieval date and verification status. These two fields are accepted only in draft mode. Descriptions summarize source text; images have not been visually inspected and image rights are unverified. Supplier material/performance claims are not verified specifications.
+
+`Data/policy_faqs.json` now has 26 multilingual question sets linked to existing `POL_*` IDs. Answers come from those policies, rather than newly invented rules. FAQ import does not repeat the answer for every question. After a SQL policy edit, retrieval suppresses stale translations until refreshed translations are imported; the current SQL text and question aliases remain searchable.
+
 The file type is detected from the content, so file names don't matter.
 
 | File | Detected as | Notes |

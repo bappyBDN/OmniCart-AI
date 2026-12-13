@@ -1,0 +1,74 @@
+[
+  {
+    "product_id": "DRAFT_FS_002", "import_mode": "draft", "name": "Raglan Henley Long-Sleeve Top", "category": "Tops",
+    "price": null, "discounted_price": null, "stock_count": null, "sizes": [], "colors": [], "status": "Needs confirmation",
+    "description": "Demo-source example of a long-sleeve raglan Henley top with a three-button placket. Not verified shop inventory.",
+    "multilingual": {
+      "en": {"name": "Raglan Henley Long-Sleeve Top", "description": "The source describes a long-sleeve top with contrasting raglan sleeves.", "details": "Source-listed three-button Henley neckline. Material, measurements and available variants need merchant confirmation.", "use_case": "Casual outfit inspiration; fit and comfort are unverified."},
+      "bn": {"name": "র‍্যাগলান হাতার হেনলি টপ", "description": "উৎসে ভিন্ন রঙের র‍্যাগলান হাতাসহ লম্বা হাতার টপ হিসেবে বর্ণিত।", "details": "উৎসে তিন বোতামের হেনলি গলার উল্লেখ আছে। কাপড়, মাপ ও বিক্রয়যোগ্য ভ্যারিয়েন্ট দোকানকে নিশ্চিত করতে হবে।", "use_case": "দৈনন্দিন পোশাকের ধারণা; ফিট ও আরাম যাচাই করা হয়নি।"},
+      "banglish": {"name": "Raglan hatar Henley top", "description": "Utse bhinno ronger raglan hata shoho lomba hatar top hisebe bornito.", "details": "Utse tin botamer Henley golar ullekh ache. Kapor, map o variant dokanke nishchit korte hobe.", "use_case": "Doinondin poshaker dharona; fit o aram jachai kora hoyni."}
+    },
+    "image_references": ["https://fakestoreapi.com/img/71-3HjGNDUL._AC_SY879._SX._UX._SY._UY_t.png"],
+    "provenance": {"source_url": "https://fakestoreapi.com/products/2", "retrieved_on": "2026-12-13", "source_type": "demonstration_api", "description_basis": "source_text_not_image_inspection", "image_rights": "unverified", "merchant_verified": false}
+  },
+  {
+    "product_id": "DRAFT_FS_003", "import_mode": "draft", "name": "Casual Outdoor Jacket", "category": "Jackets",
+    "price": null, "discounted_price": null, "stock_count": null, "sizes": [], "colors": [], "status": "Needs confirmation",
+    "description": "Demo-source jacket example for casual outdoor styling. Material and weather protection are unverified.",
+    "multilingual": {
+      "en": {"name": "Casual Outdoor Jacket", "description": "The source presents this jacket as casual outerwear.", "details": "Source title mentions cotton; fabric composition, warmth and measurements are not merchant verified.", "use_case": "Travel and outdoor outfit inspiration, without a weather-protection guarantee."},
+      "bn": {"name": "ক্যাজুয়াল আউটডোর জ্যাকেট", "description": "উৎসে জ্যাকেটটিকে সাধারণ বাইরের পোশাক হিসেবে উপস্থাপন করা হয়েছে।", "details": "উৎসের শিরোনামে কটনের উল্লেখ আছে; কাপড়ের উপাদান, উষ্ণতা ও মাপ দোকান যাচাই করেনি।", "use_case": "ভ্রমণ ও বাইরে পরার পোশাকের ধারণা; আবহাওয়া থেকে সুরক্ষার নিশ্চয়তা নয়।"},
+      "banglish": {"name": "Casual outdoor jacket", "description": "Utse jacket ke shadharon bairer poshak hisebe dekhano hoyeche.", "details": "Source title e cotton bola ache; kaporer upadan, ushnota o map dokan jachai koreni.", "use_case": "Bhromon o baire porar poshaker dharona; weather protection er nishchoyota noy."}
+    },
+    "image_references": ["https://fakestoreapi.com/img/71li-ujtlUL._AC_UX679_t.png"],
+    "provenance": {"source_url": "https://fakestoreapi.com/products/3", "retrieved_on": "2026-12-13", "source_type": "demonstration_api", "description_basis": "source_text_not_image_inspection", "image_rights": "unverified", "merchant_verified": false}
+  },
+  {
+    "product_id": "DRAFT_FS_015", "import_mode": "draft", "name": "Detachable-Liner Hooded Jacket", "category": "Winter Outerwear",
+    "price": null, "discounted_price": null, "stock_count": null, "sizes": [], "colors": [], "status": "Needs confirmation",
+    "description": "Demo-source example described as a hooded jacket with a detachable liner. Performance claims are unverified.",
+    "multilingual": {
+      "en": {"name": "Detachable-Liner Hooded Jacket", "description": "The source describes a removable liner, adjustable hood and zipped pockets.", "details": "Construction, fabric, sizing and insulation require merchant verification.", "use_case": "Layered winter outfit inspiration; no temperature or waterproof rating is confirmed."},
+      "bn": {"name": "খোলা যায় এমন লাইনারের হুডযুক্ত জ্যাকেট", "description": "উৎসে খোলা যায় এমন লাইনার, সমন্বয়যোগ্য হুড ও জিপের পকেটের উল্লেখ আছে।", "details": "গঠন, কাপড়, সাইজ ও তাপরোধের তথ্য দোকানকে যাচাই করতে হবে।", "use_case": "শীতের স্তরে স্তরে পোশাক পরার ধারণা; তাপমাত্রা বা জলরোধী মান নিশ্চিত নয়।"},
+      "banglish": {"name": "Khola jay emon liner er hood jacket", "description": "Utse removable liner, adjustable hood o zip pocket er ullekh ache.", "details": "Gothon, kapor, size o insulation dokanke jachai korte hobe.", "use_case": "Shiter layered poshaker dharona; temperature ba waterproof rating nishchit noy."}
+    },
+    "image_references": ["https://fakestoreapi.com/img/51Y5NI-I5jL._AC_UX679_t.png"],
+    "provenance": {"source_url": "https://fakestoreapi.com/products/15", "retrieved_on": "2026-12-13", "source_type": "demonstration_api", "description_basis": "source_text_not_image_inspection", "image_rights": "unverified", "merchant_verified": false}
+  },
+  {
+    "product_id": "DRAFT_FS_016", "import_mode": "draft", "name": "Hooded Biker-Style Jacket", "category": "Jackets",
+    "price": null, "discounted_price": null, "stock_count": null, "sizes": [], "colors": [], "status": "Needs confirmation",
+    "description": "Demo-source biker-style jacket described with a removable hood. Fabric and care instructions require verification.",
+    "multilingual": {
+      "en": {"name": "Hooded Biker-Style Jacket", "description": "The source describes a faux-leather-style jacket with a removable hood and front pockets.", "details": "Material composition and care instructions are source claims, not confirmed shop specifications.", "use_case": "Casual streetwear inspiration; not protective motorcycle equipment."},
+      "bn": {"name": "হুডযুক্ত বাইকার-স্টাইল জ্যাকেট", "description": "উৎসে কৃত্রিম চামড়ার ধরনের জ্যাকেটে খোলা যায় এমন হুড ও সামনের পকেটের উল্লেখ আছে।", "details": "কাপড়ের উপাদান ও যত্নের নির্দেশনা উৎসের দাবি, দোকানের নিশ্চিত তথ্য নয়।", "use_case": "ক্যাজুয়াল স্ট্রিটওয়্যারের ধারণা; মোটরসাইকেলের সুরক্ষা সরঞ্জাম নয়।"},
+      "banglish": {"name": "Hood shoho biker style jacket", "description": "Utse faux leather dhoroner jacket e removable hood o shamner pocket bola ache.", "details": "Kaporer upadan o care instruction source er dabi, dokaner nishchit tottho noy.", "use_case": "Casual streetwear er dharona; motorcycle protection gear noy."}
+    },
+    "image_references": ["https://fakestoreapi.com/img/81XH0e8fefL._AC_UY879_t.png"],
+    "provenance": {"source_url": "https://fakestoreapi.com/products/16", "retrieved_on": "2026-12-13", "source_type": "demonstration_api", "description_basis": "source_text_not_image_inspection", "image_rights": "unverified", "merchant_verified": false}
+  },
+  {
+    "product_id": "DRAFT_FS_017", "import_mode": "draft", "name": "Drawstring Hooded Raincoat", "category": "Rainwear",
+    "price": null, "discounted_price": null, "stock_count": null, "sizes": [], "colors": [], "status": "Needs confirmation",
+    "description": "Demo-source raincoat example described with a hood and drawstring waist. Waterproof performance is unverified.",
+    "multilingual": {
+      "en": {"name": "Drawstring Hooded Raincoat", "description": "The source lists long sleeves, a hood, drawstring waist and side pockets.", "details": "Fabric, measurements, seam sealing and water resistance need verification.", "use_case": "Travel outfit inspiration; suitability for heavy rain is not established."},
+      "bn": {"name": "ড্রস্ট্রিং হুডযুক্ত রেইনকোট", "description": "উৎসে লম্বা হাতা, হুড, কোমরে ড্রস্ট্রিং ও পাশের পকেটের উল্লেখ আছে।", "details": "কাপড়, মাপ, সিম সিলিং ও পানি প্রতিরোধের ক্ষমতা যাচাই করতে হবে।", "use_case": "ভ্রমণের পোশাকের ধারণা; ভারী বৃষ্টিতে উপযোগিতা নিশ্চিত নয়।"},
+      "banglish": {"name": "Drawstring hood raincoat", "description": "Utse lomba hata, hood, komore drawstring o pasher pocket bola ache.", "details": "Kapor, map, seam sealing o pani protirodh jachai korte hobe.", "use_case": "Bhromoner poshaker dharona; bhari brishtite upojogita nishchit noy."}
+    },
+    "image_references": ["https://fakestoreapi.com/img/71HblAHs5xL._AC_UY879_-2t.png"],
+    "provenance": {"source_url": "https://fakestoreapi.com/products/17", "retrieved_on": "2026-12-13", "source_type": "demonstration_api", "description_basis": "source_text_not_image_inspection", "image_rights": "unverified", "merchant_verified": false}
+  },
+  {
+    "product_id": "DRAFT_FS_020", "import_mode": "draft", "name": "Letter-Print V-Neck T-Shirt", "category": "T-Shirts",
+    "price": null, "discounted_price": null, "stock_count": null, "sizes": [], "colors": [], "status": "Needs confirmation",
+    "description": "Demo-source short-sleeve T-shirt described with letter print and a V-neck. Available variants are unconfirmed.",
+    "multilingual": {
+      "en": {"name": "Letter-Print V-Neck T-Shirt", "description": "The source describes a casual short-sleeve tee with letter print and a V-neck.", "details": "Fabric composition, print wording, sizing and available colors need merchant confirmation.", "use_case": "Everyday casual outfit inspiration; fit and stretch are unverified."},
+      "bn": {"name": "লেখার প্রিন্টসহ ভি-নেক টি-শার্ট", "description": "উৎসে লেখার প্রিন্ট ও ভি-নেকসহ ছোট হাতার ক্যাজুয়াল টি-শার্ট হিসেবে বর্ণিত।", "details": "কাপড়ের উপাদান, প্রিন্টের লেখা, সাইজ ও বিক্রয়যোগ্য রঙ দোকানকে নিশ্চিত করতে হবে।", "use_case": "প্রতিদিনের ক্যাজুয়াল পোশাকের ধারণা; ফিট ও প্রসারণ ক্ষমতা যাচাই করা হয়নি।"},
+      "banglish": {"name": "Lekhar print shoho V neck T shirt", "description": "Utse lekhar print o V neck shoho choto hatar casual T shirt hisebe bornito.", "details": "Kaporer upadan, print er lekha, size o rong dokanke nishchit korte hobe.", "use_case": "Protidiner casual poshaker dharona; fit o stretch jachai kora hoyni."}
+    },
+    "image_references": ["https://fakestoreapi.com/img/61pHAEJ4NML._AC_UX679_t.png"],
+    "provenance": {"source_url": "https://fakestoreapi.com/products/20", "retrieved_on": "2026-12-13", "source_type": "demonstration_api", "description_basis": "source_text_not_image_inspection", "image_rights": "unverified", "merchant_verified": false}
+  }
+]

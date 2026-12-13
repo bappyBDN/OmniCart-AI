@@ -2,6 +2,7 @@
 import dataclasses
 import json
 import time
+import pytest
 
 from sqlalchemy.orm import sessionmaker
 
@@ -10,6 +11,105 @@ from backend.catalog_state import active_product
 from backend.records import CatalogEntry, EdgeCaseQA, EmbeddingVector, KnowledgeDocument, PolicySource
 from backend.retrieval import HybridRetriever, embedding_chunks, retriever
 from models import Admin, Base, Policy, Product, Shop
+
+
+@pytest.mark.parametrize("field,value", [("price", "nan"), ("price", "inf"),
+                                          ("stock_count", "1.5"), ("stock_count", "inf")])
+def test_invalid_commercial_numbers_are_rejected(field, value):
+    with pytest.raises(data_import.DataImportError):
+        data_import.normalize_product({"product_id": "CHECK_1", "name": "Shirt", field: value})
+
+
+def test_multilingual_drafts_preserve_sources_but_never_enter_rag(client, admin_headers):
+    content = (data_import.ROOT / "Data" / "clothing_drafts.json").read_text(encoding="utf-8")
+    rows = json.loads(content)
+    assert len(rows) == 6
+    request = {"files": [{"name": "drafts.json", "content": content}]}
+    for _ in range(2):
+        response = client.post("/api/admin/knowledge/data/upload", headers=admin_headers, json=request)
+        assert response.status_code == 200 and response.json()["imported"]
+    with database.transaction() as db:
+        for source in rows:
+            row = db.get(Product, ("shop_01", source["product_id"]))
+            assert row.price is None and row.stock_count is None and row.sizes == []
+            entry = row.catalog_entry
+            assert not entry.active
+            assert entry.payload["provenance"] == source["provenance"]
+            assert entry.payload["image_references"] == source["image_references"]
+            assert entry.payload["multilingual"] == source["multilingual"]
+            assert len(entry.documents) == 3
+    assert not any(d.metadata["id"].startswith("product:DRAFT_FS_")
+                   for d in retriever.documents("shop_01", "product"))
+
+
+def test_multilingual_live_enrichment_is_searchable(client, admin_headers):
+    rows = json.loads((data_import.ROOT / "Data" / "clothing_drafts.json").read_text(encoding="utf-8"))
+    source = rows[0]
+    with database.transaction() as db:
+        db.add(Product(shop_id="shop_01", product_id="LOCALIZED_TEST", name="Top", price=700, stock_count=3))
+    content = json.dumps([{"product_id": "LOCALIZED_TEST", "name": "Henley Top",
+                           "import_mode": "enrich", "multilingual": source["multilingual"]}])
+    response = client.post("/api/admin/knowledge/data/upload", headers=admin_headers,
+                           json={"files": [{"name": "enrich.json", "content": content}]})
+    assert response.json()["imported"]
+    doc = next(d for d in retriever.documents("shop_01", "product")
+               if d.metadata["id"] == "product:LOCALIZED_TEST")
+    for text in ("র‍্যাগলান", "Raglan hatar", "Henley"):
+        assert text in doc.metadata["keywords"] and text in doc.metadata["embedding_text"]
+    with database.transaction() as db:
+        assert float(db.get(Product, ("shop_01", "LOCALIZED_TEST")).price) == 700
+    assert not any(d.metadata["id"] == "product:LOCALIZED_TEST"
+                   for d in retriever.documents("other_shop", "product"))
+
+
+def test_policy_edit_removes_stale_answers_but_keeps_questions(client, admin_headers):
+    from backend.catalog_import import import_policies
+    with database.transaction() as db:
+        import_policies(db, "shop_01", [{"id": "POL_TEST", "topic": "Test delivery", "content": "Old fee 999."}],
+                        {"POL_TEST": {"bn": "পুরনো ফি ৯৯৯।", "banglish": "Purono fee 999."}},
+                        [{"source_id": "POL_TEST", "en": "Delivery fee?", "bn": "ডেলিভারি ফি কত?",
+                          "banglish": "Delivery fee koto?"}])
+        mapping = db.get(PolicySource, ("shop_01", "POL_TEST"))
+        policy_id = mapping.policy_id
+        assert mapping.translations["en"].count("Old fee") == 1
+        db.get(Policy, policy_id).policy_text = "Current fee 123."
+    docs = [d for d in retriever.documents("shop_01", "policy")
+            if d.metadata["id"].startswith(f"policy:{policy_id}:")]
+    text = " ".join(d.page_content for d in docs)
+    assert "Current fee 123" in text and "Delivery fee?" in text and "ডেলিভারি ফি কত?" in text
+    assert "999" not in text and "৯৯৯" not in text
+
+
+def test_draft_exclusion_repeat_import_and_enrichment(client, admin_headers):
+    def upload(rows):
+        return client.post("/api/admin/knowledge/data/upload", headers=admin_headers,
+                           json={"files": [{"name": "products.json", "content": json.dumps(rows)}]})
+
+    draft = {"product_id": "DRAFT_TEST", "name": "Example jacket", "import_mode": "draft"}
+    for _ in range(2):
+        assert upload([draft]).json()["imported"]
+    with database.transaction() as db:
+        assert db.get(Product, ("shop_01", "DRAFT_TEST")).price is None
+        assert not db.get(CatalogEntry, ("shop_01", "DRAFT_TEST")).active
+        assert not db.query(Product).filter_by(shop_id="shop_01", product_id="DRAFT_TEST").filter(active_product()).count()
+    assert not any(d.metadata["id"] == "product:DRAFT_TEST" for d in retriever.documents("shop_01", "product"))
+    # Ordinary uploads must not silently publish a draft or archived product.
+    assert upload([{**draft, "import_mode": "upsert"}]).json()["imported"]
+    with database.transaction() as db:
+        assert not db.get(CatalogEntry, ("shop_01", "DRAFT_TEST")).active
+
+    live = {"product_id": "LIVE_TEST", "name": "Shirt", "price": 900,
+            "stock_count": 7, "sizes": ["M"], "colors": ["Blue"]}
+    assert upload([live]).json()["imported"]
+    assert upload([{**live, "import_mode": "enrich", "name": "Blue shirt", "price": 1,
+                    "stock_count": 0, "sizes": [], "colors": []}]).json()["imported"]
+    with database.transaction() as db:
+        row = db.get(Product, ("shop_01", "LIVE_TEST"))
+        assert row.name == "Blue shirt"
+        assert float(row.price) == 900 and row.stock_count == 7
+        assert row.sizes == ["M"] and row.colors == ["Blue"]
+    assert upload([{**draft, "product_id": "LIVE_TEST"}]).status_code == 422
+    assert upload([{**draft, "product_id": "MISSING_TEST", "import_mode": "enrich"}]).status_code == 422
 
 
 def wait_for(client, headers, job_id):

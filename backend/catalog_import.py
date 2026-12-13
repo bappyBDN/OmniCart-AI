@@ -126,7 +126,7 @@ def import_policies(db, shop_id, policies, translations=None, faqs=None):
             if faq["source_id"] == source["id"]:
                 for locale in ("en", "bn", "banglish"):
                     if locale in value and faq.get(locale):
-                        value[locale] += "\nFAQ: " + faq[locale] + "\n" + (source["content"] if locale == "en" else localized[locale])
+                        value[locale] += "\nFAQ: " + faq[locale]
         mapping.translations = value
         mapping.source_hash = hashlib.sha256(source["content"].encode()).hexdigest()
     db.flush()

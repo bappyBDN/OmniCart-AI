@@ -16,6 +16,7 @@ import csv
 import io
 import json
 import logging
+import math
 import re
 import threading
 import time
@@ -86,6 +87,8 @@ def _number(value, field_name, product_id, allow_none=True):
         number = float(str(value).replace(",", "").replace("৳", "").replace("$", "").strip())
     except ValueError:
         raise DataImportError(f"{product_id}: {field_name} must be a number") from None
+    if not math.isfinite(number):
+        raise DataImportError(f"{product_id}: {field_name} must be finite")
     if number < 0:
         raise DataImportError(f"{product_id}: {field_name} cannot be negative")
     return round(number, 2)
@@ -99,6 +102,31 @@ def normalize_product(raw: dict) -> dict:
     name = str(row.get("name") or "").strip()
     if not name:
         raise DataImportError(f"{product_id}: name is required")
+    mode = str(row.get("import_mode") or "upsert").strip().lower()
+    if mode not in {"upsert", "draft", "enrich"}:
+        raise DataImportError(f"{product_id}: import_mode must be upsert, draft or enrich")
+    metadata = {}
+    if "multilingual" in row:
+        localized = row["multilingual"]
+        if not isinstance(localized, dict) or set(localized) != {"en", "bn", "banglish"}:
+            raise DataImportError(f"{product_id}: multilingual needs en, bn and banglish")
+        for locale, fields in localized.items():
+            if not isinstance(fields, dict) or set(fields) != {"name", "description", "details", "use_case"}:
+                raise DataImportError(f"{product_id}: {locale} needs name, description, details and use_case")
+            if any(not isinstance(v, str) or not v.strip() or len(v) > 4000 for v in fields.values()):
+                raise DataImportError(f"{product_id}: multilingual fields must be nonempty text (max 4000)")
+        metadata["multilingual"] = localized
+    for key in ("provenance", "image_references"):
+        if key in row:
+            if mode != "draft":
+                raise DataImportError(f"{product_id}: external provenance and image references require draft mode")
+            value = row[key]
+            if key == "provenance" and not isinstance(value, dict):
+                raise DataImportError(f"{product_id}: provenance must be an object")
+            if key == "image_references" and (not isinstance(value, list) or any(
+                    not isinstance(url, str) or not url.startswith("https://") for url in value)):
+                raise DataImportError(f"{product_id}: image_references must be HTTPS URLs")
+            metadata[key] = value
     price = _number(row.get("price"), "price", product_id)
     discounted = _number(row.get("discounted_price"), "discounted_price", product_id)
     if discounted is not None and price is not None and discounted > price:
@@ -108,14 +136,17 @@ def normalize_product(raw: dict) -> dict:
         stock = None
     else:
         try:
-            stock = int(float(str(stock).strip()))
-        except ValueError:
+            number = float(str(stock).strip())
+            if not math.isfinite(number) or not number.is_integer():
+                raise ValueError
+            stock = int(number)
+        except (ValueError, OverflowError):
             raise DataImportError(f"{product_id}: stock_count must be a whole number") from None
         if stock < 0:
             raise DataImportError(f"{product_id}: stock_count cannot be negative")
     status = str(row.get("status") or "").strip() or (
         "Needs confirmation" if stock is None else "In Stock" if stock > 0 else "Out of Stock")
-    return {"product_id": product_id, "name": name[:300],
+    return {"product_id": product_id, "name": name[:300], "import_mode": mode, "metadata": metadata,
             "category": str(row.get("category") or "General").strip()[:120],
             "price": price, "discounted_price": discounted, "stock_count": stock,
             "sizes": _split_list(row.get("sizes")), "colors": _split_list(row.get("colors")),
@@ -221,17 +252,43 @@ def _upsert_products(db, shop_id, products):
     created = 0
     for item in products:
         row = db.get(Product, (shop_id, item["product_id"]))
+        entry = db.get(CatalogEntry, (shop_id, item["product_id"]))
+        mode = item.get("import_mode", "upsert")
+        if mode == "enrich" and row is None:
+            raise DataImportError(f"{item['product_id']}: enrichment requires an existing product")
+        if mode == "draft" and row is not None and (entry is None or entry.active or
+                (entry.payload or {}).get("import_mode") != "draft"):
+            raise DataImportError(f"{item['product_id']}: draft ID conflicts with an existing product")
         if not row:
             row = Product(shop_id=shop_id, product_id=item["product_id"])
             db.add(row)
             created += 1
-        for key in ("name", "category", "price", "discounted_price", "stock_count", "sizes",
-                    "colors", "status", "description"):
+        fields = ("name", "category", "description") if mode == "enrich" else (
+            "name", "category", "price", "discounted_price", "stock_count", "sizes",
+            "colors", "status", "description")
+        for key in fields:
             setattr(row, key, item[key])
         db.flush()
-        entry = db.get(CatalogEntry, (shop_id, item["product_id"]))
-        if entry and not entry.active:
-            entry.active = True  # an uploaded product is live again
+        if mode == "draft":
+            if entry is None:
+                entry = CatalogEntry(shop_id=shop_id, product_id=item["product_id"], active=False)
+                db.add(entry)
+            entry.payload = {**(entry.payload or {}), "import_mode": "draft"}
+            entry.active = False
+        metadata = item.get("metadata") or {}
+        if metadata:
+            if entry is None:
+                entry = CatalogEntry(shop_id=shop_id, product_id=item["product_id"], active=True,
+                                     currency="BDT")  # preserve legacy product_dict currency
+                db.add(entry)
+            entry.payload = {**(entry.payload or {}), **metadata}
+            if "multilingual" in metadata:
+                # Replace only sections managed by this importer; preserve photo sections.
+                documents = [doc for doc in (entry.documents or [])
+                             if not str(doc.get("id", "")).startswith("localized:")]
+                for locale, fields in metadata["multilingual"].items():
+                    documents.append({"id": f"localized:{locale}", "text": " ".join(fields.values())})
+                entry.documents = documents
     return created
 
 

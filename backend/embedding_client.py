@@ -176,7 +176,12 @@ class EmbeddingClient:
         data = ([] if name == "health" else
                 [json_body["texts"], json_body["kind"]] if name == "embed_text" else
                 [base64.b64encode(content).decode("ascii")])
-        headers = {"Authorization": f"Bearer {self.hf_token}"} if self.hf_token else {}
+        # The Space's authorize() reads x-api-key and compares it with the shared
+        # EMBEDDING_API_KEY secret. Sending only Authorization made every call fail
+        # with an unserialised gr.Error (hidden by show_error=False -> data: null).
+        headers = {"X-API-Key": self.api_key} if self.api_key else {}
+        if self.hf_token:
+            headers["Authorization"] = f"Bearer {self.hf_token}"
         budget = budget or self.timeout
         deadline = time.monotonic() + budget
         try:

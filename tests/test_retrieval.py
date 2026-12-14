@@ -3,7 +3,8 @@ import pytest
 from backend.database import transaction
 from backend.records import CatalogEntry
 from backend.retrieval import (HybridRetriever, accessory_mismatch, analyse_query,
-                               budget_limit, expand, split_policy, tokens)
+                               budget_limit, expand, row_matches_plan, split_policy,
+                               tokens)
 from models import Product
 
 
@@ -241,3 +242,33 @@ def test_accessory_guard_only_fires_on_the_head_noun():
     # A stand sold *as* a stand is an accessory the customer never asked for.
     assert accessory_mismatch("Laptop Stand", {"laptop"}) is True
     assert accessory_mismatch("Laptop Stand", {"laptop", "stand"}) is False
+
+
+def test_row_matches_plan_applies_only_hard_constraints():
+    plan = analyse_query("blue tunics under BDT 1400, not red")
+    offered = {"product_id": "A", "name": "Blue Tunic", "colors": ["Blue"],
+               "sizes": ["M"], "effective_price": 1299}
+    excluded = {"product_id": "B", "name": "Red Kurti", "colors": ["Red"],
+                "sizes": ["M"], "effective_price": 1299}
+    over_budget = {"product_id": "C", "name": "Blue Silk Tunic", "colors": ["Blue"],
+                   "sizes": ["M"], "effective_price": 1500}
+    unknown_price = {"product_id": "D", "name": "Blue Tunic", "colors": ["Blue"],
+                     "sizes": ["M"], "effective_price": None}
+    assert row_matches_plan(offered, plan) is True
+    assert row_matches_plan(excluded, plan) is False
+    assert row_matches_plan(over_budget, plan) is False
+    # Unknown price is unknown, not "over budget".
+    assert row_matches_plan(unknown_price, plan) is True
+    # Type relevance is not this filter's job: a row the tool picked stays.
+    assert row_matches_plan({"name": "Dragon Egg", "colors": ["Blue"], "effective_price": 100}, plan) is True
+    assert row_matches_plan(excluded, None) is True
+    # Naming a product beats a colour constraint, as in the graph path.
+    assert row_matches_plan({"product_id": "SKU_101", "colors": ["Black"], "effective_price": 100},
+                            analyse_query("is SKU_101 red?")) is True
+
+
+def test_row_matches_plan_treats_missing_sizes_as_unknown():
+    plan = analyse_query("size L tunics")
+    assert row_matches_plan({"colors": ["Blue"], "sizes": ["L"], "effective_price": 100}, plan) is True
+    assert row_matches_plan({"colors": ["Blue"], "sizes": ["M"], "effective_price": 100}, plan) is False
+    assert row_matches_plan({"colors": ["Blue"], "sizes": [], "effective_price": 100}, plan) is True

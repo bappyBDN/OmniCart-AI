@@ -76,6 +76,30 @@ def test_ambiguous_purchase_asks_one_product_question(store, no_model):
     assert not result['focus_product_id']
 
 
+def test_selection_question_fetches_the_products_already_discussed(store, monkeypatch):
+    """"Which of those two is cheaper?" is answered from the previous choices:
+    never "which product do you mean?", never a fresh search for "those two"."""
+    from backend.agent import GroundedAnswer
+
+    class Fake:
+        def __init__(self, schema): self.schema = schema
+
+        def invoke(self, messages):
+            if self.schema:
+                return GroundedAnswer(answer='The Backpack costs less. [product:SKU_108]',
+                                      source_ids=['product:SKU_108'])
+            return AIMessage(content='The Backpack costs less. [product:SKU_108]')
+
+    monkeypatch.setattr(agent, 'chat_model', lambda tools=None, schema=None, **kw: Fake(schema))
+    choices = previous('SKU_140', 'Protein Powder') + previous('SKU_108', 'Backpack')
+    result = agent.run_agent(store['customer_id'], 'shop_01',
+                             'Which of those two is cheaper?', [], previous_sources=choices)
+    ids = {source['id'] for source in result['sources']}
+    assert 'product:SKU_140' in ids and 'product:SKU_108' in ids, ids
+    assert "couldn't tell which product" not in result['answer']
+    assert not result['handoff'] and not result['drafts']
+
+
 def test_explicit_ordinal_resolves_ambiguity(store, no_model):
     result = agent.run_agent(store['customer_id'], 'shop_01', 'I want to buy the second one', [],
                              previous_sources=previous() + previous('SKU_108', 'Backpack'))

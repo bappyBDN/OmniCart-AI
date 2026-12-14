@@ -30,7 +30,7 @@ from backend.checkpoints import DatabaseSaver
 from backend.config import settings
 from backend.conversation import (alternative_request, currency_question, named_quantity, product_choices,
                                   purchase_request, purpose_question, referential_question, selected_choice,
-                                  stated_name, supplied_exchange_rate, smalltalk_reply,
+                                  selection_question, stated_name, supplied_exchange_rate, smalltalk_reply,
                                   recent_discussed_sources, rewrite_product_query, implicit_product_followup)
 from backend.prompts import MISSING_INFO_BN, MISSING_INFO_EN, PROMPT_VERSION, SALES_STYLE, QUERY_REWRITE_POLICY
 from backend.language import is_bangla, normalize_query
@@ -38,7 +38,8 @@ from backend.llm import chat_model
 from backend.mcp_client import get_gateway
 from backend.order_tracking import cancel as cancel_order, is_cancel_request, is_tracking_request, track as track_order
 from backend.records import ConversationControl
-from backend.retrieval import TYPE_GROUPS, expand, tokens
+from backend.retrieval import (TYPE_GROUPS, analyse_query, availability_match, expand,
+                               row_matches_plan, tokens)
 from backend.support import open_case
 from backend.usage import empty_usage, merge_usage, reconcile_usage, usage_from_message
 from models import Product, Shop
@@ -100,6 +101,29 @@ def no_match_reply(query, locale="en"):
     return ("Which product's price would you like? Send its name, code or a photo and I'll tell you right away 😊" if price else
             "Sorry, I couldn't tell which product you mean 🙏 Send me its name, code or a photo and I'll check right away. "
             "Or say \"show me what you have\" and I'll show you what's in stock.")
+
+
+def not_carried_reply(query, locale="en"):
+    """Plain "we don't have that" for an availability question that found nothing.
+
+    Saying "which product do you mean?" to "do you sell X?" is a dead end: the
+    customer already described what they want, so the honest answer is that the
+    current catalogue has no match, plus a way to see what is actually stocked.
+    """
+    bangla = (locale or "en").startswith("bn") or is_bangla(query)
+    plan = analyse_query(query)
+    wanted = ", ".join(sorted(set().union(*plan.groups))) if plan.groups else (plan.category or "")
+    if bangla:
+        head = (f"দুঃখিত, আমাদের বর্তমান ক্যাটালগে {wanted} খুঁজে পাইনি — তাই এই মুহূর্তে সেটা পাওয়া যাচ্ছে না।"
+                if wanted else
+                "দুঃখিত, আমাদের বর্তমান ক্যাটালগে সেটি খুঁজে পাইনি — তাই এই মুহূর্তে সেটা পাওয়া যাচ্ছে না।")
+        return (head + " পছন্দের রঙ বা স্টাইল বললে কাছাকাছি কিছু দেখাই, অথবা \"কি কি আছে\" লিখুন — "
+                "স্টকে থাকা সব পণ্য দেখিয়ে দেই।")
+    head = (f"I'm sorry, I couldn't find {wanted} in our current catalogue, so we don't have it available right now."
+            if wanted else
+            "I'm sorry, I couldn't find that in our current catalogue, so we don't have it available right now.")
+    return (head + " Tell me a colour or style you like and I'll find something close, "
+            'or say "show me what you have" and I\'ll show you everything in stock.')
 
 
 
@@ -537,7 +561,10 @@ def build_tools(customer_id, shop_id, raw_user_text, focus_product_id=None):
     @tool
     def browse_catalog_tool(limit: int = 5) -> dict:
         """Browse 3–5 in-stock products from the live shop catalog for broad discovery. Not a popularity ranking. Use product_search_tool for specific names, budgets or variants."""
-        rows = browse_catalog(shop_id, max(3, min(limit, 5)))
+        # The customer's own colours/exclusions/budget still bind a browse:
+        # "show me what you have under 1400, no red" must not offer red or
+        # over-budget rows just because they sorted first.
+        rows = browse_catalog(shop_id, max(3, min(limit, 5)), plan=analyse_query(raw_user_text))
         return {"sources": [catalog_product_source(row) for row in rows]}
 
     @tool
@@ -757,6 +784,30 @@ def route_node(state, config: RunnableConfig = None):
             "trace": add_trace({"trace": trace}, "supervisor", f"{sub_agent} selected ({route}, {tier} tier)")}
 
 
+AVAILABILITY_QUESTION = re.compile(
+    r"\b(?:do|did|will|can|would|are)\s+you\s+(?:have|sell|carry|stock|offer|keep)\b"
+    r"|\b(?:have|got|sell)\s+any\b"
+    # Bangla word order puts the product between "কি" and "আছে": "কি শাড়ি আছে?"
+    r"|কি(?:\s+\S+){0,3}\s+(?:আছে|পাওয়া\s*যায়|রয়েছে)|আছে\s*কি|বিক্রি\s*করেন", re.I)
+POLICY_TOPIC = re.compile(
+    r"\b(?:refund|returns?|shipping|delivery|deliver|warrant(?:y|ies)|payments?|polic(?:y|ies)|exchanges?"
+    r"|cancel(?:lation)?|discounts?|offers?|invoice|receipt)\b"
+    r"|রিফান্ড|রিটার্ন|ডেলিভারি|শিপিং|ওয়ারেন্টি|পেমেন্ট|পলিসি|বাতিল", re.I)
+
+
+def product_availability_question(query: str) -> bool:
+    """"Do you have a silk sari?" is a catalogue question, not a policy one.
+
+    Without this guard an order-tracking clause that matched on the word
+    "tracking" gets quoted as the answer to an availability question, and the
+    customer is told about shipping times instead of being told the item does
+    not exist.
+    """
+    plan = analyse_query(query)
+    return bool(plan.groups or plan.category) and bool(AVAILABILITY_QUESTION.search(query)) \
+        and not POLICY_TOPIC.search(query)
+
+
 def retrieve_node(state, config: RunnableConfig):
     if state.get("handoff_reason"):
         return {}
@@ -791,7 +842,7 @@ def retrieve_node(state, config: RunnableConfig):
         return {"sources": [], "answer": social, "model_tier": "rules", "show_images": False,
                 "trace": add_trace(state, "conversation", "Social turn; no RAG or model lookup")}
     if not state.get("image") and is_catalog_browse_question(query):
-        rows = browse_catalog(shop_id, 5)
+        rows = browse_catalog(shop_id, 5, plan=analyse_query(query))
         sources = [catalog_product_source(row) for row in rows]
         bangla = state.get("locale", "en").startswith("bn")
         if rows:
@@ -854,10 +905,16 @@ def retrieve_node(state, config: RunnableConfig):
         name = shop_display_name(shop_id)
         answer = f"আমি {name}-এর AI সহকারী। পণ্য ও দোকানের তথ্য খুঁজে দিতে পারি; দরকার হলে সাপোর্ট টিমের কাছে পাঠাব।" if is_bangla(query) else f"I'm {name}'s AI assistant. I can help with products and store information, and bring in the support team when you need a person."
         return {"sources": [], "answer": answer, "model_tier": "rules", "trace": add_trace(state, "retrieve", "Explained AI identity without impersonation")}
+    prior_choice_count = len(product_choices(state.get("previous_sources")))
+    # A question about products already discussed, or about whether we carry
+    # something at all, has an answer: "which product do you mean?" would be a
+    # dead end for both, so those turns skip the clarification branch.
+    answerable = (prior_choice_count > 1 and selection_question(query)) or bool(AVAILABILITY_QUESTION.search(query))
     if (not state.get("image") and state["route"] == "shopping" and not state.get("focus_product_id")
             and (state.get("intent") in ("purchase", "currency", "purpose") or implicit_product_followup(query) or
-                 (len(product_choices(state.get("previous_sources"))) > 1 and referential_question(query)))
-            and not state.get("explicit_product_query")):
+                 (prior_choice_count > 1 and referential_question(query)))
+            and not state.get("explicit_product_query")
+            and not answerable):
         return clarify_product(state)
     if state.get("image"):
         try:
@@ -895,6 +952,10 @@ def retrieve_node(state, config: RunnableConfig):
     if not state.get("image"):
         query = state.get("retrieval_query", query)
     kind = "policy" if state["route"] == "support" else "product"
+    # An availability question stays a catalogue question even when the
+    # supervisor routed it to support; policy text must never answer it.
+    if kind == "policy" and product_availability_question(query):
+        kind = "product"
     graph_trace = []
 
     graph_focus = [state.get("focus_product_id")]
@@ -910,6 +971,17 @@ def retrieve_node(state, config: RunnableConfig):
         return result.get("sources", [])
 
     sources = retrieve_sources(query, kind, 5) if state["route"] != "orders" else []
+    if kind == "product" and sources and not state.get("image") and not state.get("focus_product_id") \
+            and AVAILABILITY_QUESTION.search(query):
+        # "Do you have a henley top?" must not be answered with an incidental
+        # lexical hit ("sleeve" inside "long-sleeve"): only a record the
+        # customer actually asked for counts as carried.
+        kept = [s for s in sources if s.get("kind") != "product"
+                or availability_match(query, s.get("data") or {})]
+        if len(kept) != len(sources):
+            graph_trace.append({"node": "retrieve",
+                                "detail": f"Availability question kept {len(kept)} of {len(sources)} incidental hits"})
+            sources = kept
 
     def bounded(sources_):
         selected, characters = [], 0
@@ -923,7 +995,8 @@ def retrieve_node(state, config: RunnableConfig):
     # A shopping-sounding query may actually be an FAQ ("gift wrapping"). Try
     # policy retrieval only after product retrieval misses, and only if the
     # higher policy relevance gate accepts a source.
-    if kind == "product" and not bounded_sources and state["route"] not in ("orders", "human"):
+    if kind == "product" and not bounded_sources and state["route"] not in ("orders", "human") \
+            and not product_availability_question(query):
         policy_sources = bounded(retrieve_sources(query, "policy", 4))
         if policy_sources:
             kind, bounded_sources = "policy", policy_sources
@@ -944,10 +1017,17 @@ def retrieve_node(state, config: RunnableConfig):
                     "tool_facts": [{"tool": "browse_catalog_tool", "result": {"sources": sources}}],
                     "trace": add_trace(state, "retrieve", "No exact match; offered same-type in-stock alternatives from SQL") + graph_trace}
         else:
-            answer = no_match_reply(state["query"], state.get("locale", "en"))
-            return {"sources": [], "answer": answer, "offer_handoff": True, "unresolved": True, "model_tier": "rules",
+            # "Do you sell X?" deserves a plain answer, not "which product do
+            # you mean?" — the customer already said what they are after.
+            availability = bool(AVAILABILITY_QUESTION.search(query))
+            answer = (not_carried_reply(state["query"], state.get("locale", "en")) if availability
+                      else no_match_reply(state["query"], state.get("locale", "en")))
+            return {"sources": [], "answer": answer, "offer_handoff": not availability,
+                    "unresolved": not availability, "model_tier": "rules",
                     "context_reset": state.get("context_reset", False) or not referential_question(state["query"]),
-                    "trace": add_trace(state, "retrieve", "No product or policy source passed the relevance gate; offered help") + graph_trace}
+                    "trace": add_trace(state, "retrieve",
+                                       "Availability question found no catalogue match; said so plainly" if availability
+                                       else "No product or policy source passed the relevance gate; offered help") + graph_trace}
     if kind == "policy" and not bounded_sources:
         # Never guess a policy: tell the customer and notify a representative.
         return {"sources": [], "handoff_reason": "missing_information", "unresolved": True,
@@ -1120,8 +1200,11 @@ def tools_node(state, config: RunnableConfig):
         # database_search_tool returns live rows as "products"; they are just as
         # citable as product_search_tool's sources. Without this the checker
         # rejected every citation and the reply fell back to a degraded list.
+        # The customer's stated colours, exclusions and budget still bind: a
+        # "no red" request must not get red rows back from this path either.
+        plan = analyse_query(state.get("query", ""))
         row_sources = [catalog_product_source(row) for row in result.get("products", [])
-                       if isinstance(row, dict) and row.get("product_id")] if isinstance(result, dict) else []
+                       if isinstance(row, dict) and row.get("product_id") and row_matches_plan(row, plan)] if isinstance(result, dict) else []
         for source in [*result.get("sources", []), *row_sources]:
             if (state.get("focus_product_id") and source.get("kind") == "product"
                     and source.get("id") != f"product:{state['focus_product_id']}"):
@@ -1207,6 +1290,53 @@ def basic_facts_answer(state):
     parts = [f"Price {money}"] + ([f"{stock} in stock"] if stock > 0 else []) + \
             ([f"Colours: {colors}"] if colors else []) + ([f"Sizes: {sizes}"] if sizes else [])
     return f"{head} " + " · ".join(parts) + "."
+
+
+UNKNOWN_REQUESTED = re.compile(
+    r"\bunknown\b|\bunconfirmed\b|\bnot recorded\b|\bnot listed\b|can'?t confirm|cannot confirm"
+    r"|if (?:these|the) facts? (?:are|is) not|নিশ্চিত নয়|নিশ্চিত করা নেই|জানা নেই|না হলে বলবেন"
+    r"|confirm na|jana nei", re.I)
+
+
+def unknown_facts_reply(state):
+    """"Tell me if it is not recorded" -> say it is not recorded, from SQL only.
+
+    Never infers the missing attribute from a photograph and never substitutes
+    an unrelated price/stock blurb for the answer the customer asked for.
+    """
+    sources = [s for s in state.get("sources", []) if s.get("kind") == "product" and s.get("data")]
+    focus = state.get("focus_product_id")
+    picked = [s for s in sources if s["data"].get("product_id") == focus] or (sources if len(sources) == 1 else [])
+    if not picked:
+        return None
+    data = picked[0]["data"]
+    name = data.get("name") or picked[0]["title"]
+    product_id = data.get("product_id", "")
+    price = money_text(data.get("effective_price"), data.get("currency")) if data.get("effective_price") is not None else None
+    stock = data.get("stock_count")
+    recorded = " · ".join(part for part in
+                          ((f"দাম {price}" if price else "", f"স্টকে {stock}টি" if stock is not None else "")
+                           if state.get("locale", "en").startswith("bn") else
+                           (f"price {price}" if price else "", f"{stock} in stock" if stock is not None else "")) if part)
+    recorded = recorded or ("দাম ও স্টক নিশ্চিত নয়" if state.get("locale", "en").startswith("bn") else "price and stock need confirmation")
+    if state.get("locale", "en").startswith("bn"):
+        return (f"**{name}** ({product_id})-এর রেকর্ডে সেই তথ্য নেই, তাই নিশ্চিত করতে পারছি না — ছবি থেকে অনুমানও করছি না। "
+                f"যা রেকর্ডে আছে: {recorded}। [product:{product_id}]")
+    return (f"I can't confirm that: **{name}** ({product_id}) has no record of those details, so they are unknown — "
+            f"I won't infer them from a photograph. What the record does show: {recorded}. [product:{product_id}]")
+
+
+def bangla_dominated(text: str) -> bool:
+    """True when a message is written in Bengali script rather than Latin.
+
+    Used as the mirror of the Bangla-locale guard: an English turn must not be
+    answered in Bengali script either. A threshold keeps a stray Bengali term
+    inside an otherwise English reply from tripping it.
+    """
+    text = text or ""
+    bengali = len(re.findall(r"[\u0980-\u09ff]", text))
+    latin = len(re.findall(r"[A-Za-z]", text))
+    return bengali >= 8 and bengali > latin
 
 
 def localized_product_facts(state):
@@ -1312,10 +1442,29 @@ def ground_node(state):
         allowed = {s["id"] for s in state.get("sources", [])}
         if not checked or not set(checked.source_ids).issubset(allowed):
             raise ValueError("Invalid citations")
+        if getattr(checked, "missing_info", False) and UNKNOWN_REQUESTED.search(state["query"]) \
+                and (unknown := unknown_facts_reply(state)):
+            # The customer explicitly asked to be told when a fact is not
+            # recorded; "unknown" is the answer, not a price/stock blurb.
+            return {"answer": unknown, "usage": checked_usage, "model_tier": state.get("model_tier", "small"),
+                    "trace": add_trace(state, "ground", "Stated plainly that the requested facts are not recorded")}
         if getattr(checked, "missing_info", False) and (facts := basic_facts_answer(state)):
             # The critic said "missing", but the customer asked a basic fact the database has.
             return {"answer": facts, "usage": checked_usage, "model_tier": state.get("model_tier", "small"),
                     "trace": add_trace(state, "ground", "Answered basic product facts from SQL instead of escalating")}
+        held = state.get("sources") or []
+        if getattr(checked, "missing_info", False) and held and not any(s.get("kind") == "product" for s in held):
+            # The customer asked about policies and we do hold policy evidence:
+            # quote what is recorded and say plainly that the rest is not
+            # confirmed, instead of replacing the whole answer with an apology.
+            # With no evidence at all the escalation below still applies.
+            bangla = state.get("locale", "en").startswith("bn") or is_bangla(state["query"])
+            note = ("উপরে তালিকাভুক্ত বিষয়গুলো ছাড়া অন্য কোনো তথ্য আমাদের রেকর্ডে নিশ্চিত নয়।" if bangla else
+                    "Anything not listed above is not confirmed in our records.")
+            return {"answer": extractive_answer(state) + "\n\n" + note, "usage": checked_usage,
+                    "model_tier": state.get("model_tier", "small"),
+                    "trace": add_trace(state, "ground",
+                                       "Answered from cited policies and stated the rest is unconfirmed; no escalation")}
         if getattr(checked, "missing_info", False):
             return {"handoff_reason": "missing_information", "usage": checked_usage, "unresolved": True,
                     "trace": add_trace(state, "ground", "Requested fact is not in the database/knowledge base; escalated to a representative")}
@@ -1364,6 +1513,12 @@ def ground_node(state):
         if state.get("locale", "en").startswith("bn") and not re.search(r"[\u0980-\u09ff]", answer) and any(s.get("kind") == "product" for s in state.get("sources", [])):
             return {"answer": localized_product_facts(state), "usage": checked_usage,
                     "trace": add_trace(state, "ground", "Provider ignored Bangla locale; rendered current product facts in Bengali without another model call")}
+        if state.get("locale", "en") == "en" and bangla_dominated(answer) and not bangla_dominated(state["query"]):
+            # Mirror guard: the customer wrote in English, so the reply stays in
+            # English. Re-render the same verified evidence instead of asking the
+            # model again.
+            return {"answer": extractive_answer(state), "usage": checked_usage,
+                    "trace": add_trace(state, "ground", "Provider ignored English locale; rendered current evidence in English without another model call")}
         return {"answer": answer, "usage": checked_usage,
                 "trace": add_trace(state, "ground", "Critic checked answer and citation IDs against retrieved evidence")}
     except Exception:
@@ -1493,6 +1648,12 @@ def run_agent(customer_id, shop_id, query, history, previous_sources=None, image
     retrieval_query = rewrite_product_query(query, previous_focus, previous_sources, recent)
     if resolution and resolution["product_code"] == previous_focus and previous_focus and retrieval_query == query:
         retrieval_query = resolution["rewritten_query"]
+    if len(choices) > 1 and selection_question(query):
+        # "Which of those two is teal?" must fetch the products already on the
+        # table. Without their IDs the graph searches for the words "those two"
+        # and comes back empty, so the turn falls back to a clarification.
+        retrieval_query = f"{retrieval_query} " + " ".join(
+            str(choice["data"]["product_id"]) for choice in choices[:4])
     intent = ("purchase" if purchase_request(query) or continuing_purchase or continuing_name or pending_quantity else
               "currency" if currency_question(query) or pending_rate else "purpose" if purpose_question(query) else "")
     explicit_product_query = bool(identities or unknown_sku or

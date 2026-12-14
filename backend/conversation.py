@@ -148,6 +148,19 @@ def referential_question(query):
         or currency_question(query) or purpose_question(query))
 
 
+def selection_question(query):
+    """"Which of those two is teal?" asks about products already on the table.
+
+    Such a turn is answered from the previous choices; it is never a fresh
+    catalogue search and never a "which product do you mean?" clarification.
+    """
+    text = normalize_query(query).text
+    return bool(re.search(
+        r"\bwhich(?:'s|\s+is|\s+of)?\s+(?:those|these|them|the|one|ones)\b"
+        r"|\bwhich (?:one|two|three|is|are)\b|\bwho(?:'s|\s+is)\s+(?:the|that)\b"
+        r"|কোনটা|কোনটি|কোন একটা|কোনটাই|কোন দুটো|কোন একটি|কোনটার", text))
+
+
 def alternative_request(query):
     text = normalize_query(query).text
     # Another attribute of the SAME product is not a request for another product.

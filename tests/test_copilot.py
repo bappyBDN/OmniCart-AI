@@ -12,6 +12,7 @@ from backend.catalog import suggest_alternatives
 from backend.database import transaction
 from backend.order_tracking import track
 from backend.records import (ConversationState, MessageSentiment, Notification, OrderDetail, SupportCase)
+from backend.retrieval import analyse_query, row_matches_plan
 from models import ChatHistory, Customer, Order, Product
 
 REAL_DELIVER_ALERT = escalation.deliver_alert
@@ -251,6 +252,14 @@ def test_suggest_alternatives_uses_type_and_category(store):
     assert shirts and all('shirt' in row['name'].lower() for row in shirts)
     assert all(row['stock_count'] > 0 for row in shirts)
     assert suggest_alternatives('shop_01', 'dragon eggs') == []
+
+
+def test_suggest_alternatives_drops_colours_the_customer_excluded(store):
+    rows = suggest_alternatives('shop_01', 'show me a shirt, excluding red')
+    names = [row['name'] for row in rows]
+    assert 'Premium Cotton T-Shirt' in names          # navy/black, still offered
+    assert 'Polo Shirt' not in names                 # confirmed red
+    assert all(row_matches_plan(row, analyse_query('show me a shirt, excluding red')) for row in rows)
 
 
 # ------------------------------------------------------------------ Messenger webhook + cards

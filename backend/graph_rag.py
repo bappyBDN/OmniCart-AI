@@ -22,7 +22,9 @@ from langgraph.graph import END, START, StateGraph
 
 from backend.conversation import alternative_request
 from backend.mcp_client import get_gateway
-from backend.retrieval import TYPE_GROUPS, analyse_query, accessory_mismatch, retriever, tokens
+from backend.retrieval import (TYPE_GROUPS, analyse_query, accessory_mismatch,
+                               blocking_colors, named_in_query, offered_colors,
+                               retriever, tokens)
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +53,22 @@ def _name_key(value):
     return " ".join(re.sub(r"[^\w\u0980-\u09ff]+", " ", (value or "").casefold()).split())
 
 
+def _color_relevant(row, plan) -> bool:
+    """Discovery search counts confirmed variants *and* colours seen in the photo.
+
+    Products imported from photographs carry their colours only in
+    `visual_attributes.observed_colors`, so a confirmed-colour filter alone would
+    make every one of them unreachable. Exclusions always win, but only over the
+    main photographed colour -- accents must not hide a garment the customer
+    asked for ("a red kurti, not blue").
+    """
+    if not plan.colors and not plan.excluded_colors:
+        return True
+    if plan.excluded_colors and plan.excluded_colors.intersection(blocking_colors(row)):
+        return False
+    return not plan.colors or bool(plan.colors.intersection(offered_colors(row)))
+
+
 def _product_relevant(product, plan):
     query_terms = set(plan.terms)
     title_terms = set(tokens(product.get("name", "")))
@@ -58,8 +76,12 @@ def _product_relevant(product, plan):
         return False
     if plan.groups and accessory_mismatch(product.get("name", ""), query_terms):
         return False
-    if product.get("product_id", "").casefold() in plan.normalised.casefold():
+    if named_in_query(product.get("product_id"), plan):
         return True
+    # Naming a product ID beats a colour constraint; otherwise the customer's
+    # stated colours and exclusions decide what may be offered.
+    if not _color_relevant(product, plan):
+        return False
     type_match = any(group & query_terms and group & title_terms for group in TYPE_GROUPS)
     title_coverage = len(title_terms & query_terms) / max(1, len(title_terms))
     body_terms = set(tokens(product.get("description", "") + " " + product.get("category", "")))
@@ -91,7 +113,7 @@ def structured_node(state, config: RunnableConfig):
         if kind == "product":
             # A bare conversational turn with no product terms or attributes is
             # not permission to enumerate the whole catalogue.
-            if (not plan.terms and not (plan.colors or plan.size or plan.max_price is not None
+            if (not plan.terms and not (plan.colors or plan.excluded_colors or plan.size or plan.max_price is not None
                 or plan.min_price is not None or plan.in_stock is not None or plan.category)
                     and not state.get("focus_product_id")):
                 return {"structured": [], "focus_product_id": None,
@@ -104,9 +126,10 @@ def structured_node(state, config: RunnableConfig):
                 except Exception:
                     pass
             if not rows:
+                # No SQL colour filter: colours observed in a photograph are not
+                # stored in the colours column, so `_color_relevant` decides.
                 rows = gateway.search_products(
                     query=state["query"], category=plan.category,
-                    color=next(iter(plan.colors), None) if len(plan.colors) == 1 else None,
                     size=plan.size, max_price=plan.max_price, min_price=plan.min_price,
                     in_stock=plan.in_stock, limit=limit * 2,
                 )
@@ -146,6 +169,7 @@ def expand_node(state, config: RunnableConfig):
     if state["kind"] != "product":
         return {"alternatives": [], "trace": _trace(state, "graph.expand", "No product relationship expansion needed")}
     gateway = config["configurable"]["gateway"]
+    plan = state.get("plan")
     alternatives = []
     asks_alternatives = alternative_request(state["query"])
     needs_alternative = asks_alternatives or (
@@ -157,6 +181,8 @@ def expand_node(state, config: RunnableConfig):
             try:
                 rows = gateway.search_products(category=category, in_stock=True, limit=8)
                 for row in rows:
+                    if plan and not _color_relevant(row, plan):
+                        continue  # alternatives must respect stated colours too
                     if row.get("product_id") not in {item.get("product_id") for item in structured + alternatives}:
                         row["graph_relation"] = "alternative_to"
                         row["graph_relation_to"] = structured[0].get("product_id") if structured else None

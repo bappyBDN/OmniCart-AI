@@ -1,7 +1,10 @@
 import json
 
 from backend import graph_rag
+from backend.database import transaction
 from backend.mcp_server import handle_request
+from backend.records import CatalogEntry
+from models import Product
 
 
 def _mcp_call(name, arguments):
@@ -101,3 +104,40 @@ def test_graph_rag_policy_uses_exact_sql_topic(store):
 def test_graph_rag_does_not_answer_unrelated_queries(store):
     assert graph_rag.retrieve("quantum fusion reactor", "shop_01", "product", 3)["sources"] == []
     assert graph_rag.retrieve("gift wrapping", "shop_01", "policy", 3)["sources"] == []
+
+
+def test_graph_rag_honours_colour_exclusions(store):
+    ids = [s["id"] for s in graph_rag.retrieve("show shirts excluding red", "shop_01", "product", 5)["sources"]]
+    assert "product:SKU_101" in ids   # navy/black t-shirt is still offered
+    assert "product:SKU_161" not in ids  # Polo Shirt is confirmed red
+
+
+def test_graph_rag_matches_colours_observed_in_the_photo(store):
+    with transaction() as db:
+        db.add(Product(product_id="IMG_900", name="Teal Scenic Tunic", category="Apparel",
+                       price=1299, stock_count=12, colors=[], sizes=[],
+                       description="Teal tunic with a scenic panel", shop_id="shop_01"))
+        db.flush()
+        db.add(CatalogEntry(shop_id="shop_01", product_id="IMG_900", active=True,
+                            payload={"visual_attributes": {"observed_colors": ["teal", "blue"]}},
+                            documents=[]))
+    ids = [s["id"] for s in graph_rag.retrieve("teal tunic", "shop_01", "product", 5)["sources"]]
+    assert ids == ["product:IMG_900"]
+    # Excluding that colour removes it again, even though no variant is confirmed.
+    assert graph_rag.retrieve("teal tunic excluding teal", "shop_01", "product", 5)["sources"] == []
+
+
+def test_graph_rag_accent_colours_do_not_hide_the_main_colour(store):
+    # Red garment with a blue motif: "not blue" must keep it, "exclude red" must not.
+    with transaction() as db:
+        db.add(Product(product_id="IMG_901", name="Red Kurti with Blue Motif", category="Apparel",
+                       price=1299, stock_count=12, colors=[], sizes=[],
+                       description="Red kurti", shop_id="shop_01"))
+        db.flush()
+        db.add(CatalogEntry(shop_id="shop_01", product_id="IMG_901", active=True,
+                            payload={"visual_attributes": {"observed_colors": ["red", "blue"]}},
+                            documents=[]))
+    kept = [s["id"] for s in graph_rag.retrieve("red kurti, not blue", "shop_01", "product", 5)["sources"]]
+    assert kept == ["product:IMG_901"]
+    dropped = graph_rag.retrieve("red kurti excluding red", "shop_01", "product", 5)["sources"]
+    assert dropped == []

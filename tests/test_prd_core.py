@@ -59,6 +59,37 @@ def test_unknown_policy_fact_escalates_with_missing_info_message(store, monkeypa
     assert bangla['answer'].startswith(agent.MISSING_INFO_BN)
 
 
+def test_recorded_policy_is_quoted_instead_of_escalating(monkeypatch):
+    """With policy evidence in hand, "missing" means "say what is not recorded",
+    not "replace the whole answer with an apology"."""
+    from langchain_core.messages import HumanMessage
+
+    from backend.agent import GroundedAnswer
+
+    class Fake:
+        def __init__(self, schema): self.schema = schema
+
+        def invoke(self, messages):
+            if self.schema:
+                return GroundedAnswer(answer='Delivery takes 1-2 days.', source_ids=[], missing_info=True)
+            return AIMessage(content='Delivery takes 1-2 days.')
+
+    monkeypatch.setattr(agent, 'chat_model', lambda tools=None, schema=None, **kw: Fake(schema))
+    state = {
+        'query': 'Explain the delivery fee, the delivery timeframe and the return window.',
+        'locale': 'en', 'route': 'support', 'model_tier': 'small', 'trace': [], 'tool_facts': [],
+        'sources': [{'id': 'policy:1:graph', 'kind': 'policy', 'title': 'Shipping Charges & Time',
+                     'content': 'Inside City delivery charge is $2 and takes 1-2 days.', 'score': 1.0}],
+        'messages': [HumanMessage(content='Explain the delivery fee.'),
+                     AIMessage(content='Delivery takes 1-2 days.')],
+    }
+    result = agent.ground_node(state)
+    assert '1-2 days' in result['answer']                 # real policy text, not an apology
+    assert 'not confirmed in our records' in result['answer']
+    assert '[policy:1:graph]' in result['answer']
+    assert not result.get('handoff_reason')
+
+
 def test_user_can_accept_handoff_offer_in_natural_conversation(store, monkeypatch):
     monkeypatch.setattr(agent, 'chat_model', lambda **kw: (_ for _ in ()).throw(AssertionError('No model needed')))
     history = [ChatHistory(sender='ai', message_text="I couldn't verify that. Would you like me to send it to the support team?")]

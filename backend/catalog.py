@@ -30,13 +30,22 @@ def is_catalog_browse_question(value):
     return bool(words) and all(w in filler or re.sub(r"([a-z])\1+$", r"\1", w) in filler for w in words)
 
 
-def browse_catalog(shop_id, limit=5):
-    """Stable examples from live inventory, not an invented popularity ranking."""
-    from backend.retrieval import product_dict
+def browse_catalog(shop_id, limit=5, plan=None):
+    """Stable examples from live inventory, not an invented popularity ranking.
+
+    `plan` (from `analyse_query`) keeps the browse honest about what the
+    customer already ruled out or could not afford; without one the historic
+    first-five ordering is unchanged.
+    """
+    from backend.retrieval import product_dict, row_matches_plan
+    limit = max(1, min(int(limit), 5))
     with transaction() as db:
+        # Over-fetch when a plan must be honoured so colour/budget filtering
+        # cannot starve the caller of `limit` rows that do match.
         rows = db.query(Product).filter(active_product(), Product.shop_id == shop_id, Product.stock_count > 0).order_by(
-            Product.product_id).limit(max(1, min(int(limit), 5))).all()
-        return [product_dict(row) for row in rows]
+            Product.product_id).limit(limit * 6 if plan is not None else limit).all()
+        data = [product_dict(row) for row in rows]
+    return [row for row in data if row_matches_plan(row, plan)][:limit]
 
 
 def suggest_alternatives(shop_id, query, limit=3):
@@ -46,7 +55,7 @@ def suggest_alternatives(shop_id, query, limit=3):
     name no known product type or category ("dragon eggs"), so the assistant
     asks a clarifying question instead of pushing unrelated items.
     """
-    from backend.retrieval import analyse_query, product_dict, tokens
+    from backend.retrieval import analyse_query, product_dict, row_matches_plan, tokens
     plan = analyse_query(query)
     wanted = set().union(*plan.groups) if plan.groups else set()
     if not wanted and not plan.category:
@@ -54,6 +63,9 @@ def suggest_alternatives(shop_id, query, limit=3):
     with transaction() as db:
         rows = [product_dict(row) for row in db.query(Product).filter(
             active_product(), Product.shop_id == shop_id, Product.stock_count > 0).order_by(Product.product_id).all()]
+    # An alternative the customer already excluded (colour, size, budget) is
+    # not an alternative.
+    rows = [row for row in rows if row_matches_plan(row, plan)]
     same_type = [row for row in rows if wanted and wanted & set(tokens(row["name"]))]
     if same_type:
         colors = {c.casefold() for c in plan.colors}

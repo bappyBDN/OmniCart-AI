@@ -16,7 +16,7 @@ from backend.database import transaction
 from backend.media import public_image_url
 from backend.messenger_format import format_messenger_response, parse_messenger_text
 from backend.records import ChatTurn, MessengerContact, MessengerEvent, ProductImage
-from backend.retrieval import product_dict
+from backend.retrieval import analyse_query, product_dict, row_matches_plan
 from models import ChatHistory, Product
 
 
@@ -94,6 +94,24 @@ def test_browse_tool_uses_discounted_live_price_and_bounds(store):
     assert len(response['sources']) == 5
     assert response['sources'][0]['data']['effective_price'] == 17.25
     assert len(browse_catalog('shop_01', 100)) == 5
+
+
+def test_browse_tool_honours_colour_and_budget_from_the_message(store):
+    tools = {tool.name: tool for tool in agent.build_tools(
+        store['customer_id'], 'shop_01', 'show blue products under $60, exclude red')}
+    rows = [source['data'] for source in tools['browse_catalog_tool'].invoke({'limit': 5})['sources']]
+    assert rows, 'a stated colour must still find matching rows'
+    plan = analyse_query('show blue products under $60, exclude red')
+    assert all(row_matches_plan(row, plan) for row in rows)
+    assert all('Red' not in row['colors'] for row in rows)
+    # Without a plan the historic first-five ordering is unchanged.
+    assert len(browse_catalog('shop_01', 5)) == 5
+
+
+def test_browse_without_a_plan_still_returns_the_first_five(store):
+    rows = browse_catalog('shop_01', 5)
+    assert [row['product_id'] for row in rows] == sorted(row['product_id'] for row in rows)
+    assert len(rows) == 5
 
 
 def test_memory_uses_final_citations_not_all_retrieved_candidates(store):

@@ -106,6 +106,8 @@ ALIASES = {
     "ওড়না": "dupatta", "দুপাট্টা": "dupatta", "লেহেঙ্গা": "lehenga", "ব্লাউজ": "blouse",
     "বোরকা": "borka", "বোরখা": "borka", "থ্রি পিস": "three piece", "টপ": "top", "জ্যাকেট": "jacket",
     "শার্ট": "shirt", "পাঞ্জাবি": "panjabi", "পাজামা": "pant", "শাড়ি": "saree", "শাঢ়ি": "saree",
+    # English spelling customers actually type.
+    "sari": "saree",
 }
 
 COLOR_CANONICAL = {
@@ -195,6 +197,91 @@ def _token_list(normalised: str) -> list[str]:
 
 def tokens(text: str) -> list[str]:
     return _token_list(expand(text))
+
+
+def offered_colors(data: dict) -> frozenset[str]:
+    """Every colour the record offers or shows, accents included."""
+    return frozenset(tokens(" ".join((data.get("colors") or [])
+                                     + (data.get("observed_colors") or []))))
+
+
+def blocking_colors(data: dict) -> frozenset[str]:
+    """Colours that make a product ineligible when the customer excludes one.
+
+    Confirmed variants always count. From a photograph only the *main* colour
+    counts, because the remaining entries are accents and trims: a red kurti
+    with a blue motif has to survive "not blue" while still failing "exclude
+    red", and one rule cannot do both if every observed colour blocks.
+    """
+    confirmed = frozenset(tokens(" ".join(data.get("colors") or [])))
+    observed = data.get("observed_colors") or []
+    return confirmed | (frozenset(tokens(observed[0])) if observed else frozenset())
+
+
+def named_in_query(product_id, plan) -> bool:
+    """True when the customer typed this product ID.
+
+    Naming an item beats colour and budget constraints -- but only as a whole
+    token: a naive substring test would let the id "B" match inside "blue".
+    """
+    product_id = str(product_id or "")
+    normalised = (getattr(plan, "normalised", "") or "").casefold()
+    if len(product_id) < 4 or not normalised:
+        return False
+    return bool(re.search(rf"(?<!\w){re.escape(product_id.casefold())}(?!\w)", normalised))
+
+
+def availability_match(query: str, data: dict) -> bool:
+    """Does this record plausibly answer "Do you have X?" for this query?
+
+    An incidental lexical hit is not evidence that we carry what was asked
+    for: the word "sleeve" inside "Long-Sleeve Top" must not turn a laptop
+    sleeve into a match. A record counts when the customer named its ID, when
+    it belongs to a type group or category they named, or when at least half
+    of the words they asked for appear in its name or category.
+    """
+    plan = analyse_query(query)
+    if named_in_query(data.get("product_id"), plan):
+        return True
+    name_terms = set(tokens(f"{data.get('name') or ''} {data.get('category') or ''}"))
+    if plan.groups and set().union(*plan.groups) & name_terms:
+        return True
+    if plan.category and str(plan.category).casefold() == str(data.get("category") or "").casefold():
+        return True
+    asked = set(plan.terms)
+    return bool(asked) and len(asked & name_terms) * 2 >= len(asked)
+
+
+def row_matches_plan(data: dict, plan) -> bool:
+    """Hard constraints a browse or alternative row must satisfy.
+
+    Only the customer's stated colours, exclusions, size and budget decide
+    here -- never type relevance or coverage, because browse/alternative tools
+    already chose those rows on purpose. Unknown values (no recorded price, no
+    listed sizes) never disqualify a row, matching the NULL-means-unknown rule
+    used for stock.
+    """
+    if plan is None:
+        return True
+    if named_in_query(data.get("product_id"), plan):
+        # Naming a product beats a colour or budget constraint, exactly as the
+        # graph path does: "what does IMG_005 cost, is it red?" must still see it.
+        return True
+    if plan.colors and not plan.colors.intersection(offered_colors(data)):
+        return False
+    if plan.excluded_colors and plan.excluded_colors.intersection(blocking_colors(data)):
+        return False
+    price = data.get("effective_price")
+    if price is not None:
+        if plan.max_price is not None and price > plan.max_price:
+            return False
+        if plan.min_price is not None and price < plan.min_price:
+            return False
+    if plan.size:
+        sizes = [str(size).casefold() for size in (data.get("sizes") or [])]
+        if sizes and plan.size.casefold() not in sizes:
+            return False
+    return True
 
 
 def accessory_mismatch(title: str, query_terms) -> bool:
@@ -875,11 +962,9 @@ class HybridRetriever:
                 # Discovery search matches confirmed variants *and* colours observed in
                 # the photo (products with no confirmed variants would otherwise be
                 # unreachable). Aggregate counts keep using confirmed colours only.
-                search_colors = tokens(" ".join((data.get("colors") or [])
-                                                + (data.get("observed_colors") or [])))
-                if plan.colors and not plan.colors.intersection(search_colors):
+                if plan.colors and not plan.colors.intersection(offered_colors(data)):
                     continue
-                if plan.excluded_colors and plan.excluded_colors.intersection(search_colors):
+                if plan.excluded_colors and plan.excluded_colors.intersection(blocking_colors(data)):
                     continue
                 if plan.size and plan.size.casefold() not in [size.casefold() for size in data.get("sizes", [])]:
                     continue

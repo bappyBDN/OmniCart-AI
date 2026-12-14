@@ -158,6 +158,102 @@ def test_provider_failure_returns_grounded_fallback(store, monkeypatch):
     assert result['degraded']
 
 
+def test_english_turn_is_never_answered_in_bengali_script(store, monkeypatch):
+    class Fake:
+        def __init__(self, schema): self.schema = schema
+        def invoke(self, messages):
+            if self.schema:
+                return GroundedAnswer(answer='শার্টটি স্টকে আছে এবং দাম ১৯.৯৯ ডলার। [product:SKU_101]',
+                                      source_ids=['product:SKU_101'])
+            return AIMessage(content='শার্টটি স্টকে আছে এবং দাম ১৯.৯৯ ডলার।')
+    monkeypatch.setattr(agent, 'chat_model', lambda tools=None, schema=None, **kw: Fake(schema))
+    result = run_agent(store['customer_id'], 'shop_01', 'cotton shirt price', [])
+    assert not agent.bangla_dominated(result['answer'])
+    assert 'Premium Cotton T-Shirt' in result['answer']   # English rendering of the same evidence
+    assert '[product:SKU_101]' in result['answer']
+    assert not result['degraded']
+
+
+def test_bangla_dominated_needs_a_bengali_reply():
+    assert agent.bangla_dominated('শার্টটি স্টকে আছে।')
+    assert not agent.bangla_dominated('Here is what I found: the shirt is in stock.')
+    # A Bengali term or the ৳ sign inside an English reply does not count.
+    assert not agent.bangla_dominated('The Blue Tunic costs ৳1,299 and has 12 in stock.')
+
+
+def test_availability_question_is_not_answered_with_a_policy(store, monkeypatch):
+    class Fake:
+        def __init__(self, schema): self.schema = schema
+        def invoke(self, messages):
+            if self.schema:
+                return GroundedAnswer(answer='I cannot find one.', source_ids=[])
+            return AIMessage(content='Do you have a waterproof solar-powered silk sari?')
+    monkeypatch.setattr(agent, 'chat_model', lambda tools=None, schema=None, **kw: Fake(schema))
+    query = ('Do you have a waterproof solar-powered silk sari with GPS tracking below BDT 50? '
+             'Only show an exact specification match; otherwise say you cannot find one.')
+    assert agent.product_availability_question(query)
+    result = run_agent(store['customer_id'], 'shop_01', query, [])
+    assert not any(source['kind'] == 'policy' for source in result['sources'])
+    assert 'Order Tracking' not in result['answer']
+    assert 'tracking' not in result['answer'].lower()
+
+
+def test_policy_questions_still_route_to_policy():
+    assert not agent.product_availability_question('What is your return policy?')
+    assert not agent.product_availability_question('Do you have a warranty on shirts?')
+    assert not agent.product_availability_question('gift wrapping')
+    # Bangla availability question about a catalogue item.
+    assert agent.product_availability_question('আপনাদের কাছে কি শাড়ি আছে?')
+
+
+def test_explicit_unknown_request_is_answered_not_escalated(store, monkeypatch):
+    class Fake:
+        def __init__(self, schema): self.schema = schema
+        def invoke(self, messages):
+            if self.schema:
+                return GroundedAnswer(answer='I cannot confirm that. [product:SKU_101]',
+                                      source_ids=['product:SKU_101'], missing_info=True)
+            return AIMessage(content='Is SKU_101 organic cotton?')
+    monkeypatch.setattr(agent, 'chat_model', lambda tools=None, schema=None, **kw: Fake(schema))
+    result = run_agent(store['customer_id'], 'shop_01',
+                       'For SKU_101, confirm whether it is 100% organic cotton. '
+                       'If it is not recorded, say that it is unknown.', [])
+    assert 'unknown' in result['answer'].lower()
+    assert 'Premium Cotton T-Shirt' in result['answer']
+    assert not result.get('handoff') and not result['degraded']
+
+
+def test_database_search_rows_honour_stated_exclusions(store, monkeypatch):
+    class Fake:
+        def __init__(self, schema): self.schema = schema
+        def invoke(self, messages):
+            if self.schema:
+                return GroundedAnswer(answer='Navy and black options only. [product:SKU_101]',
+                                      source_ids=['product:SKU_101'])
+            if messages[-1].type != 'tool':
+                return AIMessage(content='', tool_calls=[{'name': 'database_search_tool',
+                                                          'args': {'query': 'shirts'}, 'id': 'db-1'}])
+            return AIMessage(content='Navy and black options only. [product:SKU_101]')
+    monkeypatch.setattr(agent, 'chat_model', lambda tools=None, schema=None, **kw: Fake(schema))
+    result = run_agent(store['customer_id'], 'shop_01', 'show me shirts, exclude red', [])
+    ids = [source['id'] for source in result['sources']]
+    assert 'product:SKU_101' in ids                    # navy/black still offered
+    assert 'product:SKU_161' not in ids                # confirmed red is excluded
+
+
+def test_availability_question_gets_a_plain_answer_not_a_clarification(store, monkeypatch):
+    def fail(**kwargs): raise AssertionError('"Do you sell X?" needs no model and no clarification')
+    monkeypatch.setattr(agent, 'chat_model', fail)
+    result = run_agent(store['customer_id'], 'shop_01',
+                       'Do you sell a Raglan Henley Long-Sleeve Top or a Drawstring Hooded Raincoat? '
+                       'If you do not carry them, say so plainly. Do not create an order.', [])
+    assert "couldn't tell which product" not in result['answer']
+    assert 'current catalogue' in result['answer']
+    assert "don't have it available right now" in result['answer']
+    assert not result['sources'] and not result['handoff'] and not result['drafts']
+    assert not result['degraded']
+
+
 def test_greeting_never_requires_a_model(store, monkeypatch):
     def fail(**kwargs): raise AssertionError('Greeting should not call a model')
     monkeypatch.setattr(agent, 'chat_model', fail)

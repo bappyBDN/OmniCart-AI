@@ -1303,27 +1303,46 @@ def unknown_facts_reply(state):
 
     Never infers the missing attribute from a photograph and never substitutes
     an unrelated price/stock blurb for the answer the customer asked for.
+    Works for one focused product and for a short list of options (capped at
+    two, the most a comparison should show), so a multi-product turn is still
+    answered honestly instead of being escalated as "missing information".
     """
     sources = [s for s in state.get("sources", []) if s.get("kind") == "product" and s.get("data")]
     focus = state.get("focus_product_id")
-    picked = [s for s in sources if s["data"].get("product_id") == focus] or (sources if len(sources) == 1 else [])
+    picked = [s for s in sources if s["data"].get("product_id") == focus] or sources[:2]
     if not picked:
         return None
-    data = picked[0]["data"]
-    name = data.get("name") or picked[0]["title"]
-    product_id = data.get("product_id", "")
-    price = money_text(data.get("effective_price"), data.get("currency")) if data.get("effective_price") is not None else None
-    stock = data.get("stock_count")
-    recorded = " · ".join(part for part in
-                          ((f"দাম {price}" if price else "", f"স্টকে {stock}টি" if stock is not None else "")
-                           if state.get("locale", "en").startswith("bn") else
-                           (f"price {price}" if price else "", f"{stock} in stock" if stock is not None else "")) if part)
-    recorded = recorded or ("দাম ও স্টক নিশ্চিত নয়" if state.get("locale", "en").startswith("bn") else "price and stock need confirmation")
-    if state.get("locale", "en").startswith("bn"):
-        return (f"**{name}** ({product_id})-এর রেকর্ডে সেই তথ্য নেই, তাই নিশ্চিত করতে পারছি না — ছবি থেকে অনুমানও করছি না। "
-                f"যা রেকর্ডে আছে: {recorded}। [product:{product_id}]")
-    return (f"I can't confirm that: **{name}** ({product_id}) has no record of those details, so they are unknown — "
-            f"I won't infer them from a photograph. What the record does show: {recorded}. [product:{product_id}]")
+    bangla = state.get("locale", "en").startswith("bn")
+
+    def recorded_line(source):
+        data = source["data"]
+        name = data.get("name") or source["title"]
+        product_id = data.get("product_id", "")
+        price = money_text(data.get("effective_price"), data.get("currency")) if data.get("effective_price") is not None else None
+        stock = data.get("stock_count")
+        recorded = " · ".join(part for part in
+                              ((f"দাম {price}" if price else "", f"স্টকে {stock}টি" if stock is not None else "")
+                               if bangla else
+                               (f"price {price}" if price else "", f"{stock} in stock" if stock is not None else "")) if part)
+        recorded = recorded or ("দাম ও স্টক নিশ্চিত নয়" if bangla else "price and stock need confirmation")
+        return name, product_id, recorded
+
+    if len(picked) == 1:
+        name, product_id, recorded = recorded_line(picked[0])
+        if bangla:
+            return (f"**{name}** ({product_id})-এর রেকর্ডে সেই তথ্য নেই, তাই নিশ্চিত করতে পারছি না — ছবি থেকে অনুমানও করছি না। "
+                    f"যা রেকর্ডে আছে: {recorded}। [product:{product_id}]")
+        return (f"I can't confirm that: **{name}** ({product_id}) has no record of those details, so they are unknown — "
+                f"I won't infer them from a photograph. What the record does show: {recorded}. [product:{product_id}]")
+    header = ("আপনার চাওয়া তথ্য এদের কোনোটির রেকর্ডেই নেই, তাই নিশ্চিত করতে পারছি না — ছবি থেকে অনুমানও করছি না। যা রেকর্ডে আছে:"
+              if bangla else
+              "None of these has a record of the details you asked for, so they are unknown — I won't infer them from a "
+              "photograph. What the records do show:")
+    bullets = []
+    for source in picked:
+        name, product_id, recorded = recorded_line(source)
+        bullets.append(f"- **{name}** ({product_id}): {recorded} [product:{product_id}]")
+    return header + "\n" + "\n".join(bullets)
 
 
 def bangla_dominated(text: str) -> bool:

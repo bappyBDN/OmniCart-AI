@@ -59,6 +59,39 @@ def test_unknown_policy_fact_escalates_with_missing_info_message(store, monkeypa
     assert bangla['answer'].startswith(agent.MISSING_INFO_BN)
 
 
+def test_unknown_multi_product_facts_stay_honest_without_escalation(store, monkeypatch):
+    """"Tell me if it is not recorded" over two options answers for both,
+    rather than opening a support case for a fact that is simply unknown."""
+    from langchain_core.messages import HumanMessage
+
+    from backend.agent import GroundedAnswer
+
+    class Fake:
+        def __init__(self, schema): self.schema = schema
+
+        def invoke(self, messages):
+            if self.schema:
+                return GroundedAnswer(answer='Unknown for both. [product:SKU_140][product:SKU_108]',
+                                      source_ids=['product:SKU_140', 'product:SKU_108'], missing_info=True)
+            return AIMessage(content='Unknown for both. [product:SKU_140][product:SKU_108]')
+
+    monkeypatch.setattr(agent, 'chat_model', lambda tools=None, schema=None, **kw: Fake(schema))
+    product = lambda pid, name: {'id': f'product:{pid}', 'kind': 'product', 'title': name, 'score': 1.0,
+                                 'content': name, 'data': {'product_id': pid, 'name': name}}
+    state = {
+        'query': 'সাইজ ও কাপড় নিশ্চিত না হলে বলবেন জানা নেই।', 'locale': 'bn', 'route': 'shopping',
+        'model_tier': 'small', 'trace': [], 'tool_facts': [],
+        'sources': [product('SKU_140', 'Protein Powder'), product('SKU_108', 'Backpack')],
+        'messages': [HumanMessage(content='সাইজ ও কাপড়?'), AIMessage(content='Unknown for both.')],
+    }
+    result = agent.ground_node(state)
+    assert result.get('answer'), result
+    assert 'SKU_140' in result['answer'] and 'SKU_108' in result['answer']
+    assert 'রেকর্ডে' in result['answer'] or 'জানা নেই' in result['answer']  # said plainly, not deferred
+    assert not result.get('handoff_reason')
+    assert 'UNKNOWN' not in agent.MISSING_INFO_BN or not result['answer'].startswith(agent.MISSING_INFO_BN)
+
+
 def test_recorded_policy_is_quoted_instead_of_escalating(monkeypatch):
     """With policy evidence in hand, "missing" means "say what is not recorded",
     not "replace the whole answer with an apology"."""
